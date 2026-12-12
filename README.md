@@ -32,7 +32,8 @@ blocks, and brings the springs, dampers and anti-roll bars that other simulators
 element, as torsion bars or as force-length curves to AC's wheel-level values
 (`svj_to_ac/wheel_rates.py`). It has been run on cars from Automobilista 2, Project CARS 1 and 2,
 RBR, Race 07, Chrono and AC. The KN5 has not been tried in the game itself. Its tests run with
-`python -m pytest svj_to_ac` from this folder, and `python svj_to_ac/smoke_test.py`.
+`python -m pytest svj_to_ac` from this folder, and `python svj_to_ac/smoke_test.py`; a bare
+`python -m pytest` runs those and the converter tests (`pytest.ini`).
 
 ## Desktop GUI
 
@@ -298,14 +299,31 @@ Vertical shift: `chassis_z_offset = −rolling_radius`.
 
 ## Suspension type coverage
 
-| AC `TYPE` | SVJ `system_type` | Notes |
-|---|---|---|
-| `0` / STRUT | `macpherson` | `STRUT_CAR/TYRE` → strut link |
-| `1` / DWB | `double_wishbone` | upper/lower wishbone + tie rod |
-| `2` / MULTILINK | `multi_link` | upper/lower lateral + toe link |
-| `3` / AXLE | `solid_axle` | trailing links + Panhard or Watts |
-| `4` / TRAILING_ARM | `trailing_arm` | arm pivot + outer |
-| `5` / SEMI_TRAILING | `semi_trailing_arm` | semi-trailing pivot + outer |
+| AC `TYPE` read | SVJ `system_type` | Links | Written back as |
+|---|---|---|---|
+| `STRUT` / `0` | `macpherson` | strut, lower arm, tie rod / toe link | `STRUT` |
+| `DWB` / `1` | `double_wishbone` | upper / lower wishbone, tie rod / toe link | `DWB` |
+| `ML` | `multi_link` | five rods (`JOINT0`..`JOINT4`) | `ML` |
+| `2` / `MULTILINK` | `multi_link` | arms plus synthesised lateral and toe links | `DWB` |
+| `AXLE` / `3` | `solid_axle` | trailing links, Panhard or Watts | `DWB` (note in the log) |
+| `4` / `5` | trailing / semi-trailing arm | arm pivot and outer | `DWB` (note in the log) |
+
+## What the AC round trip keeps
+
+AC → SVJ → AC keeps `TOTALMASS`, the `[DATA]` brakes, gear ratios with reverse, shift times,
+`[DIFFERENTIAL]` / `[AWD]` / `[AWD2]`, clutch, shift profiles, the wings (name, index, size, gains,
+tables), fuel, consumption, tank position, `[ARB]` (also `0`), tyre pressure and `RIM_RADIUS`.
+Values the SVJ has no field for are under `x_assettocorsa` (`mass`, `brakes`, `fuel`, `arb`,
+`tyres`, `drivetrain`, `aero.wings`).
+
+- `chassis.mass_total` is AC's `TOTALMASS` as written: it includes the driver and no fuel.
+- Brake wheel torques are `MAX_TORQUE` x `FRONT_SHARE` (front) and x (1 - `FRONT_SHARE`) (rear);
+  `MAX_TORQUE` written back is front plus rear, with `brakes.bias` as the share.
+- SVJ shift times are in seconds (AC: milliseconds). A wing coefficient is its gain x table at
+  `ANGLE`, on its own `CHORD` x `SPAN`; downforce is negative. Without a `[BODY]` section the
+  global coefficients are the sum of the wings on 1.8 m2, an estimate. For wings from AC the
+  stored section and tables are written back: editing a component's coefficients has no effect.
+- Not kept: `TYPE=AXLE` and `COSMIC` geometry, compound names and the default compound.
 
 ## Files
 
@@ -320,7 +338,7 @@ Vertical shift: `chassis_z_offset = −rolling_radius`.
 | `ac_parsers.py` | All `.ini` / `.lut` parsers |
 | `acd_reader.py` | Car-data loader (`data/` or `data.acd` detection) |
 | `smoke_test.py` | 62-check regression suite against `test_car/` |
-| `test_*.py`, `svj_to_ac/tests/` | Converter tests (147) and SVJ → AC tests (237) |
+| `test_*.py`, `svj_to_ac/tests/` | Converter tests (147) and SVJ → AC tests (267) |
 | `test_car/` | Synthetic MX-5 ND2 with every field populated |
 | `examples/` | Reference SVJ from real Kunos data (`ks_mazda_mx5_nd`) |
 | `DEVELOPMENT.md` | Coordinate conventions, data-source map, contributor notes |

@@ -199,14 +199,14 @@ class TestBrakesIni:
         assert orig == new
 
     def test_svj_fallback_writes_required_sections(self, tmp_path: Path) -> None:
-        """Without native, writer still emits FRONT/REAR/BRAKES."""
+        """Without native, the writer emits AC's [DATA] section."""
         mx5 = REPO / "examples" / "mx5_nd_club.svj.json"
         import svj_loader
         doc = svj_loader.load(mx5)
         out = brakes_ini.write(doc, tmp_path)
         parsed = parse_ini(out.read_text(encoding="utf-8"))
-        assert {"FRONT", "REAR", "BRAKES"} <= set(parsed)
-        assert float(parsed["BRAKES"]["BIAS"]) == pytest.approx(doc.brakes.bias)
+        assert {"HEADER", "DATA"} <= set(parsed)
+        assert float(parsed["DATA"]["FRONT_SHARE"]) == pytest.approx(doc.brakes.bias)
 
 
 # --------------------------------------------------------------------------- #

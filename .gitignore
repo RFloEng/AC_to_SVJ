@@ -35,3 +35,17 @@ Thumbs.db
 # pytest
 .pytest_cache/
 pytest-cache-files-*/
+
+# Batch conversion output written into the project folder
+batch_*.log
+batch_*.txt
+batch_summary.csv
+# every top-level folder is a converted car unless listed here
+/*/
+!/.github/
+!/docs/
+!/examples/
+!/svj_migrate/
+!/svj_to_ac/
+!/test_car/
+!/tests/

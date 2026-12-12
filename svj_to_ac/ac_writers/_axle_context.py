@@ -20,14 +20,16 @@ from dataclasses import dataclass
 from coords import pickup_lateral_to_ac, pickup_z_to_ac
 from svj_loader import SvjChassis, SvjDoc
 
-# AC TYPE integer per SVJ ``system_type`` (spec §6).
-SYSTEM_TYPE_TO_AC: dict[str, int] = {
-    "macpherson": 0,
-    "double_wishbone": 1,
-    "multi_link": 2,
-    "solid_axle": 3,
-    "trailing_arm": 4,
-    "semi_trailing_arm": 5,
+# AC ``TYPE`` per SVJ ``system_type``: AC reads names, and only the ones whose keys this
+# package writes are used.  Everything else becomes a double wishbone (said in the log):
+# AC's AXLE needs its own [AXLE] section and it has no trailing-arm type.
+SYSTEM_TYPE_TO_AC: dict[str, str] = {
+    "macpherson": "STRUT",
+    "double_wishbone": "DWB",
+    "multi_link": "ML",             # with five single links, else DWB
+    "solid_axle": "DWB",
+    "trailing_arm": "DWB",
+    "semi_trailing_arm": "DWB",
 }
 
 # Other suspension types of the standard, as the AC type that behaves most like them.
@@ -43,7 +45,7 @@ SYSTEM_TYPE_ALIASES: dict[str, str] = {
 }
 
 # Inverse map for round-trip checks.
-AC_TO_SYSTEM_TYPE = {v: k for k, v in SYSTEM_TYPE_TO_AC.items()}
+AC_TO_SYSTEM_TYPE = {"STRUT": "macpherson", "DWB": "double_wishbone", "ML": "multi_link"}
 
 
 @dataclass(frozen=True)
@@ -62,7 +64,7 @@ class AxleContext:
         SVJ ``system_type`` string (``"macpherson"``,
         ``"double_wishbone"``, ...).
     ac_type
-        Corresponding AC ``TYPE`` integer (0..5).
+        Corresponding AC ``TYPE`` name.
     """
 
     axle: str  # "FRONT" or "REAR"
@@ -75,8 +77,8 @@ class AxleContext:
     wheel_center: tuple[float, float, float] | None = None
 
     @property
-    def ac_type(self) -> int:
-        return SYSTEM_TYPE_TO_AC.get(self.system_type, 0)
+    def ac_type(self) -> str:
+        return SYSTEM_TYPE_TO_AC.get(self.system_type, "DWB")
 
     # Convenience wrappers so writers stay one-call-from `coords`.
     def lateral_to_ac(self, svj_lateral: float) -> float:

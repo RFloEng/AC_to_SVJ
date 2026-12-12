@@ -85,7 +85,7 @@ from ac_parsers import (
     parse_ini, parse_lut,
     parse_engine, parse_drivetrain, parse_suspension_axle,
     parse_damper_tables, parse_bumpstop_tables, parse_inline_lut,
-    parse_brakes, parse_aero, parse_car_extras,
+    parse_brakes, parse_aero, parse_car_extras, _num,
     detect_tyre_compounds, parse_tyre_extras, parse_tyre_thermal,
     parse_marked_tyre_sizes, marked_size_for,
     parse_controller_ini, parse_setup_ranges,
@@ -136,7 +136,7 @@ SUSP_TYPE_MAP = {
     "3": "solid_axle", "4": "trailing_arm", "5": "semi_trailing_arm",
     "STRUT": "macpherson", "MACPHERSON": "macpherson",
     "DWB": "double_wishbone", "DOUBLE_WISHBONE": "double_wishbone",
-    "MULTILINK": "multi_link", "MULTI_LINK": "multi_link",
+    "ML": "multi_link", "MULTILINK": "multi_link", "MULTI_LINK": "multi_link",
     "AXLE": "solid_axle", "SOLID_AXLE": "solid_axle", "LIVE_AXLE": "solid_axle",
     "TRAILING": "trailing_arm", "TRAILING_ARM": "trailing_arm",
     "SEMI_TRAILING": "semi_trailing_arm", "SEMITRAILING": "semi_trailing_arm",
@@ -372,8 +372,8 @@ def _attach_arb(sa_f: dict, sa_r: dict, parsed: dict, log: list) -> None:
     arb = (parsed.get("suspensions.ini") or {}).get("ARB") or {}
     got = []
     for axle, sa in (("FRONT", sa_f), ("REAR", sa_r)):
-        k = _f(arb.get(axle), 0.0)
-        if k > 0:
+        k = _num(arb.get(axle))
+        if k is not None and k >= 0:           # 0 = the car has no bar on this axle
             sa["arb_rate"] = k
             got.append(axle.lower())
         mr = _f(arb.get(f"{axle}_MOTION_RATIO"), 0.0)
@@ -517,10 +517,12 @@ def build_corner(corner_id: str, susp_axle: dict,
     if cos:
         sys_type = cos["system_type"]
     spring_k = susp_axle.get("spring_rate") or (25000.0 if is_front else 22000.0)
-    bump_raw = susp_axle.get("bump_rate")    or (2500.0  if is_front else 2200.0)
-    reb_raw  = susp_axle.get("rebound_rate") or (3000.0  if is_front else 2800.0)
-    arb_k    = susp_axle.get("arb_rate")     or (8000.0  if is_front else 6000.0)
-    ride_h   = susp_axle.get("ride_height") or 0.05
+    def given(key: str, default: float) -> float:          # a written 0 stays 0
+        return default if susp_axle.get(key) is None else susp_axle[key]
+    bump_raw = given("bump_rate",    2500.0 if is_front else 2200.0)
+    reb_raw  = given("rebound_rate", 3000.0 if is_front else 2800.0)
+    arb_k    = given("arb_rate",     8000.0 if is_front else 6000.0)
+    ride_h   = given("ride_height", 0.05)
     camber   = susp_axle.get("camber")      if susp_axle.get("camber") is not None else -0.02
     toe      = susp_axle.get("toe")         if susp_axle.get("toe") is not None else 0.0
     caster   = susp_axle.get("caster")      if is_front else None
@@ -765,6 +767,19 @@ def build_corner(corner_id: str, susp_axle: dict,
                 "outboard_ref": "hardpoints.semi_trailing_outer",
                 "_est_note": "AC SEMI_TRAIL_CAR/AXLE pair — diagonal pivot single arm.",
             })
+
+    # ── AC TYPE=ML: five independent links (JOINTn_CAR chassis, JOINTn_TYRE wheel) ──
+    if sys_type == "multi_link" and hp_ac.get("JOINT0_CAR"):
+        rods = []
+        for n in range(5):
+            car = ac_hp_to_vehicle(hp_ac.get(f"JOINT{n}_CAR"), axle_x, y_sign, chassis_z_offset, wheel_y)
+            end = ac_wheelspace_to_vehicle(hp_ac.get(f"JOINT{n}_TYRE"), wheel_center, y_sign)
+            if car and end:
+                hp_svj[f"multilink_{n}_outer"] = end
+                rods.append({"name": f"multilink_{n}", "type": "rod", "inboard_points": [car],
+                             "outboard_ref": f"hardpoints.multilink_{n}_outer"})
+        if len(rods) == 5:
+            links = rods
 
     # ── Multi-link synthesis (TYPE=2, rear only) ─────────────────────────────
     # AC only models two pickups per arm; a "true" multi-link has independent
@@ -1116,6 +1131,8 @@ def build_corner(corner_id: str, susp_axle: dict,
                                       "rate": _bsr}
     if susp_axle.get("packer_range") and not _bt:
         corner["static_setup"]["x_packer_range"] = susp_axle["packer_range"]
+    if arb_k == 0:                      # [ARB] 0: no bar (the schema has no zero-rate bar)
+        del corner["arb"]
     wm = susp_axle.get("unsprung_mass")
     if wm:
         corner["wheel"]["mass"] = round(wm / 2, 2)
@@ -1312,7 +1329,12 @@ def build_svj(ini_files: dict, cm_meta: Optional[dict] = None,
 
     cm_weight_str = cm_specs.get("weight", "")
     cm_weight = parse_cm_num("weight")      # None for "-", "" or text without a number
-    total_mass = _f(cW.get("MINIMUM"), cm_weight or 1200.0)
+    # AC's own mass is car.ini [BASIC] TOTALMASS: the car with the driver, without fuel (what
+    # AC's inertia and CG describe).  It goes into mass_total unchanged; the spec counts a
+    # driver as payload mass, and x_assettocorsa.mass records what the figure includes.
+    totalmass = _num(cB.get("TOTALMASS"))
+    total_mass = (totalmass if totalmass and totalmass > 0
+                  else _f(cW.get("MINIMUM"), cm_weight or 1200.0))
 
     # ── Suspension parsed blocks ─────────────────────────────────────────────
     sa_f = parse_suspension_axle(sf)
@@ -1320,6 +1342,9 @@ def build_svj(ini_files: dict, cm_meta: Optional[dict] = None,
     _attach_csp_tables(sa_f, sa_r, parsed, data_dir, log)
     _attach_arb(sa_f, sa_r, parsed, log)
     _attach_cosmic(sa_f, sa_r, parsed, log)
+    # an [ARB] of 0 (no bar) has no SVJ form (the schema wants a positive rate): kept here
+    arb_raw = {k: 0.0 for k, sa in (("front", sa_f), ("rear", sa_r)) if sa.get("arb_rate") == 0}
+    tyre_raw: dict[str, dict] = {}          # tyres.ini values the SVJ tyre set has no field for
 
     wm_f = sa_f.get("unsprung_mass")
     wm_r = sa_r.get("unsprung_mass")
@@ -1395,8 +1420,13 @@ def build_svj(ini_files: dict, cm_meta: Optional[dict] = None,
     disc_in_r    = _m(br["rear"].get("DISC_INERTIA"))
     disc_rad_f   = _m(br["front"].get("DISC_RADIUS") or br["front"].get("DISC_R"))
     disc_rad_r   = _m(br["rear"].get("DISC_RADIUS") or br["rear"].get("DISC_R"))
-    brake_torq_f = _f(br["front"].get("MAX_TORQUE") or br["front"].get("TORQUE"), 3500.0)
-    brake_torq_r = _f(br["rear"].get("MAX_TORQUE") or br["rear"].get("TORQUE"), 2500.0)
+    def axle_torque(sec: dict, default: float) -> float:
+        for key in ("MAX_TORQUE", "TORQUE"):          # 0 is a value (no brake on that axle)
+            if sec.get(key) is not None:
+                return _f(sec[key], default)
+        return default
+    brake_torq_f = axle_torque(br["front"], 3500.0)
+    brake_torq_r = axle_torque(br["rear"], 2500.0)
     brake_bias   = br.get("bias", 0.6)
     if disc_in_f:
         log.append(f"✓ Brake discs: F inertia={disc_in_f} r={disc_rad_f}m,"
@@ -1419,7 +1449,7 @@ def build_svj(ini_files: dict, cm_meta: Optional[dict] = None,
     _marked_sizes = parse_marked_tyre_sizes(
         next((v for k, v in ini_files.items() if k.lower() == "tyres.ini"), ""))
 
-    def tire_set_obj(tw, asp, rim_rv, label, compound_suffix, marked=None):
+    def tire_set_obj(tw, asp, rim_rv, label, compound_suffix, marked=None, psi=None):
         rim_in  = round(rim_rv * 2 / 0.0254) - 1  # Kunos +1 inch convention
         rim_d   = round(rim_in * 0.0254, 4)           # nominal diameter (m)
         overall = round(rim_d + 2 * tw * asp, 4)
@@ -1438,7 +1468,8 @@ def build_svj(ini_files: dict, cm_meta: Optional[dict] = None,
             "dimensions":     dims,
             "rim": {"diameter": round(rim_in * 0.0254, 4),
                     "width_nominal": round(tw, 4)},
-            "pressure": 210000.0,
+            # tyres.ini PRESSURE_STATIC (psi) in Pa; 210 kPa only when the car writes none
+            "pressure": round(psi * 6894.757, 1) if psi and psi > 0 else 210000.0,
             "_est": True,
             "_note": "Tire dimensions from tyres.ini. See pacejka (MF62) and pacejka_mf52 for force models.",
         }
@@ -1508,9 +1539,16 @@ def build_svj(ini_files: dict, cm_meta: Optional[dict] = None,
         if br_r: bench_results[f"rear{suffix}"]  = br_r
 
         front_obj = tire_set_obj(tw_f, asp_f, rim_f, "front", suffix,
-                                 marked_size_for(_marked_sizes, f_sec))
+                                 marked_size_for(_marked_sizes, f_sec),
+                                 _num(tf.get("PRESSURE_STATIC")))
         rear_obj  = tire_set_obj(tw_r, asp_r, rim_r, "rear",  suffix,
-                                 marked_size_for(_marked_sizes, r_sec))
+                                 marked_size_for(_marked_sizes, r_sec),
+                                 _num(tr.get("PRESSURE_STATIC")))
+        # AC's RIM_RADIUS is not the nominal rim diameter / 2
+        for _name, _sec, _obj in ((name_f, tf, front_obj), (name_r, tr, rear_obj)):
+            if _num(_sec.get("RIM_RADIUS")):        # with the diameter it was written beside
+                tyre_raw.setdefault(_name, {"rim_radius": _num(_sec.get("RIM_RADIUS")),
+                                            "rim_diameter": _obj["rim"]["diameter"]})
 
         # Thermal + extras
         thermal = parse_tyre_thermal(t, suffix)
@@ -1577,88 +1615,77 @@ def build_svj(ini_files: dict, cm_meta: Optional[dict] = None,
             "_note": note,
         }
 
-    # Build per-component list. Body component absorbs global BODY coefficients
-    # *minus* the wing contributions so Σ components = global (§13.5).
+    # One component per AC wing (body, diffuser... are wings in AC too).  AC's force is
+    # 0.5 rho v^2 * CD_GAIN * LUT(angle) * CHORD * SPAN, so a component's coefficient is
+    # gain x LUT on its own area; AC's lift is positive for downforce, SVJ's negative.
     aero_components: list[dict] = []
-    wing_cl_sum = 0.0
-    wing_cd_sum = 0.0
+    wing_records: list[dict] = []
     drs_wing_ref = None
+    ref_area = ae["frontal_area"]
+    total = {"Cd": 0.0, "Cl": 0.0, "Cl_front": 0.0, "Cl_rear": 0.0}
+    have_coeffs = False
+    used_names = {"body"} if ae["has_body"] else set()
     for i, wing in enumerate(ae.get("wings", []) or []):
-        wc = {
-            "name": (wing.get("name") or f"wing_{i}").strip() or f"wing_{i}",
-            "type": "wing",
-        }
+        base = (wing.get("name") or "").strip() or f"wing_{i}"
+        name, n = base, 2
+        while name.lower() in used_names:                  # component names are references
+            name, n = f"{base}_{n}", n + 1
+        used_names.add(name.lower())
+        wc = {"name": name, "type": "wing"}
         pos_ac = wing.get("position_ac")
         if pos_ac and len(pos_ac) == 3:
             wc["position"] = list(ac_vec_to_svj(pos_ac))
-        chord = wing.get("chord")
-        span  = wing.get("span")
-        if chord and span:
-            try:
-                wc["reference"] = {"frontal_area": round(float(chord) * float(span), 4)}
-            except (TypeError, ValueError):
-                pass
-        angle_raw = wing.get("angle")
-        if angle_raw is not None:
+        chord, span = wing.get("chord"), wing.get("span")
+        area = chord * span if chord and span and chord * span > 0 else None
+        if area:
+            wc["reference"] = {"frontal_area": round(area, 4)}
+        angle = wing.get("angle")
+        if angle is not None:
             # AC aero.ini ANGLE is in degrees (distinct from suspensions.ini
             # angle conventions). Emit raw — no rad→deg conversion.
-            try:
-                wc["adjustment_range"] = {"neutral_deg": round(float(angle_raw), 2)}
-            except (TypeError, ValueError):
-                pass
-        cl_gain = wing.get("cl_gain")
-        cd_gain = wing.get("cd_gain")
+            wc["adjustment_range"] = {"neutral_deg": round(angle, 2)}
         coeffs: dict = {}
-        if cl_gain is not None:
-            try:
-                coeffs["Cl"] = round(float(cl_gain), 4)
-                wing_cl_sum += float(cl_gain)
-            except (TypeError, ValueError):
-                pass
-        if cd_gain is not None:
-            try:
-                coeffs["Cd"] = round(float(cd_gain), 4)
-                wing_cd_sum += float(cd_gain)
-            except (TypeError, ValueError):
-                pass
+        for key, curve, gain, sign in (("Cl", "aoa_cl_curve", "cl_gain", -1.0),
+                                       ("Cd", "aoa_cd_curve", "cd_gain", 1.0)):
+            lut, g = wing.get(curve), wing.get(gain)
+            if not lut or g is None:
+                continue
+            table = [[float(x), sign * g * float(y) + 0.0] for x, y in lut]
+            coeffs[key] = round(_interp(table, angle or 0.0), 5) + 0.0
+            wc.setdefault("maps", {})[f"{key}_vs_angle"] = _lut_to_aero_map(table, key)
         if coeffs:
             wc["coefficients"] = coeffs
-        _amap = _lut_to_aero_map(wing.get("aoa_cl_curve"), "Cl")
-        if _amap:
-            wc.setdefault("maps", {})["Cl_vs_angle"] = _amap
-        _amap = _lut_to_aero_map(wing.get("aoa_cd_curve"), "Cd")
-        if _amap:
-            wc.setdefault("maps", {})["Cd_vs_angle"] = _amap
+            have_coeffs = True
+            scale = (area or ref_area) / ref_area
+            total["Cd"] += coeffs.get("Cd", 0.0) * scale
+            cl = coeffs.get("Cl", 0.0) * scale
+            total["Cl"] += cl
+            # front share of a force at this wing: lever arm to the rear axle
+            z = pos_ac[2] if pos_ac else 0.0
+            front = (z + (wheelbase - wheelbase * rear_bias)) / wheelbase
+            total["Cl_front"] += cl * front
+            total["Cl_rear"] += cl * (1.0 - front)
         aero_components.append(wc)
-        if drs_wing_ref is None and ae.get("drs") is not None:
-            drs_idx = ae["drs"].get("wing_index")
-            if drs_idx is not None:
-                try:
-                    if int(drs_idx) == i:
-                        drs_wing_ref = wc["name"]
-                except (TypeError, ValueError):
-                    pass
+        wing_records.append({"component": name, "index": wing["index"],
+                             "section": wing["section"], "luts": wing["luts"]})
+        drs_idx = (ae.get("drs") or {}).get("wing_index")
+        if drs_wing_ref is None and drs_idx is not None and int(drs_idx) == wing["index"]:
+            drs_wing_ref = name
 
-    # Synthetic body component. Cd/Cl assigned so Σ components = global.
-    try:
-        body_cd = round(float(ae["cd"]) - wing_cd_sum, 4)
-    except (TypeError, ValueError):
-        body_cd = ae.get("cd")
-    try:
-        body_cl = round(float(ae["cl_front"]) + float(ae["cl_rear"]) - wing_cl_sum, 4)
-    except (TypeError, ValueError):
-        body_cl = None
-    body_comp: dict = {
-        "name": "body",
-        "type": "fixed",
-        "coefficients": {},
-    }
-    if body_cd is not None:
-        body_comp["coefficients"]["Cd"] = body_cd
-    if body_cl is not None:
-        body_comp["coefficients"]["Cl"] = body_cl
-    # Body first so Σ order matches spec example.
-    aero_components.insert(0, body_comp)
+    # [BODY] / [AERO] (old layout, or a car without wings) gives the whole car's figures
+    if ae["has_body"] or not aero_components or not have_coeffs:
+        glob = {"Cd": float(ae["cd"]), "Cl": float(ae["cl_front"]) + float(ae["cl_rear"]),
+                "Cl_front": float(ae["cl_front"]), "Cl_rear": float(ae["cl_rear"])}
+        glob_note = None
+        if ae["has_body"] or not aero_components:
+            aero_components.insert(0, {"name": "body", "type": "fixed",
+                                       "coefficients": {"Cd": round(glob["Cd"], 4),
+                                                        "Cl": round(glob["Cl"], 4)}})
+    else:
+        glob = total
+        glob_note = (f"Estimate: sum of the wings at their ANGLE, on {ref_area} m2 "
+                     "(AC states no frontal area)")
+    glob = {k: round(v, 4) + 0.0 for k, v in glob.items()}
 
     # active_systems.drs — AC's ACTIVE_SPEED_THRESHOLD is km/h, SVJ wants m/s.
     active_systems: dict = {}
@@ -1681,6 +1708,7 @@ def build_svj(ini_files: dict, cm_meta: Optional[dict] = None,
 
     # ── car.ini extras ───────────────────────────────────────────────────────
     car_extras = parse_car_extras(c)
+    consumption = _num(cF.get("CONSUMPTION"))
 
     fuel_default = _f(cF.get("FUEL") or cB.get("FUEL"), 50.0)
     fuel_max     = _f(cF.get("MAX_FUEL") or cF.get("MAX"), 60.0)
@@ -1729,8 +1757,12 @@ def build_svj(ini_files: dict, cm_meta: Optional[dict] = None,
     }
     for k_from, k_to in [("change_up_s", "shift_up_time"),
                          ("change_down_s", "shift_down_time"),
-                         ("auto_cutoff_s", "auto_cutoff_time"),
-                         ("supports_shifter", "h_pattern_supported"),
+                         ("auto_cutoff_s", "auto_cutoff_time")]:
+        if dt["gearbox"].get(k_from) is not None:          # AC writes ms, SVJ times are s
+            gearbox_out[k_to] = round(dt["gearbox"][k_from] / 1000.0, 4)
+    if gearbox_out.get("shift_up_time") is not None:
+        gearbox_out["shift_time"] = gearbox_out["shift_up_time"]
+    for k_from, k_to in [("supports_shifter", "h_pattern_supported"),
                          ("inertia", "inertia")]:
         if dt["gearbox"].get(k_from) is not None:
             gearbox_out[k_to] = dt["gearbox"][k_from]
@@ -1862,24 +1894,16 @@ def build_svj(ini_files: dict, cm_meta: Optional[dict] = None,
         },
         "aerodynamics": {
             "reference": {
-                "frontal_area":     ae["frontal_area"],
+                "frontal_area":     ref_area,
                 "air_density":      1.225,
                 "reference_length": wheelbase,
             },
             # SVJ 0.95 canonical key:
-            "global_coefficients": {
-                "Cd":        round(float(ae["cd"]), 4),
-                "Cl":        round(float(ae["cl_front"]) + float(ae["cl_rear"]), 4),
-                "Cl_front":  round(float(ae["cl_front"]), 4),
-                "Cl_rear":   round(float(ae["cl_rear"]), 4),
-            },
+            "global_coefficients": {**glob, **({"_note": glob_note} if glob_note else {})},
             # Legacy 0.94 key — kept so downstream tooling that hasn't moved
             # to 0.95 still finds Cd/Cl where it used to live.
             "coefficients": {
-                "Cd":        round(float(ae["cd"]), 4),
-                "Cl":        round(float(ae["cl_front"]) + float(ae["cl_rear"]), 4),
-                "Cl_front":  round(float(ae["cl_front"]), 4),
-                "Cl_rear":   round(float(ae["cl_rear"]), 4),
+                **glob,
                 "_note":     "Legacy 0.94 key — see global_coefficients for 0.95.",
             },
             "components": aero_components,
@@ -1927,6 +1951,10 @@ def build_svj(ini_files: dict, cm_meta: Optional[dict] = None,
         x_ac_aero["damage_k"] = ae["damage_k"]
     if ae.get("active_aero"):
         x_ac_aero["active_aero_raw"] = ae["active_aero"]
+    if wing_records:
+        x_ac_aero["wings"] = wing_records
+    if ae.get("drs"):
+        x_ac_aero["drs"] = ae["drs"]
 
     # Drivetrain details with no SVJ home: raw AWD values, shift automation, the
     # extra [DIFFERENTIAL] keys and the AWD centre-diff controller (with its LUTs).
@@ -1935,10 +1963,25 @@ def build_svj(ini_files: dict, cm_meta: Optional[dict] = None,
     if dt.get("auto_shifter"):        x_ac_dt["auto_shifter"] = dt["auto_shifter"]
     if dt.get("downshift_protection"): x_ac_dt["downshift_protection"] = dt["downshift_protection"]
     if dt.get("differential_extra"):  x_ac_dt["differential_extra"] = dt["differential_extra"]
+    if dt.get("awd"):                 # AC still has a [DIFFERENTIAL] beside [AWD]
+        x_ac_dt["differential"] = dt["differential"]
+    _gbx_extra = {k: dt["gearbox"][k] for k in ("valid_shift_window", "controls_gain")
+                  if dt["gearbox"].get(k) is not None}
+    if _gbx_extra:                    x_ac_dt["gearbox_extra"] = _gbx_extra
     if _diff_ctl:
         x_ac_dt["controllers"] = _diff_ctl
 
     x_ac: dict = {}
+    if totalmass and totalmass > 0:
+        x_ac["mass"] = {"totalmass": totalmass, "includes_driver": True,
+                        "includes_fuel": False, "source": "car.ini [BASIC] TOTALMASS"}
+    if consumption is not None:
+        x_ac["fuel"] = {"consumption": consumption}
+    if arb_raw:
+        x_ac["arb"] = arb_raw
+    if tyre_raw:
+        x_ac["tyres"] = tyre_raw
+    if br.get("data"):   x_ac["brakes"]          = br["data"]
     if x_ac_dt:          x_ac["drivetrain"]      = x_ac_dt
     if cm_ext:           x_ac["cm_specs"]        = cm_ext
     if damage_all:       x_ac["damage"]          = damage_all

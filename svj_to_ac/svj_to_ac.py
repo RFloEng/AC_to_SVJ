@@ -146,12 +146,22 @@ def convert_batch(folder: str | Path, out_dir: Path, include_mesh: bool = True) 
     batch_root.mkdir(parents=True, exist_ok=True)
 
     summary_rows: list[dict[str, Any]] = []
+    parts: list[tuple[str, Path]] = []
+    taken: set[str] = set()
     for path in files:
         log.write(f"--- {path.relative_to(src)} ---\n")
-        per_car_dir = batch_root / path.stem
+        # one staging folder per file: same-named files of different sub-folders stay apart
+        base = "__".join(path.relative_to(src).parts)[:-len(".svj.json")]
+        key, i = base, 2
+        while key.lower() in taken:
+            key, i = f"{base}_{i}", i + 1
+        taken.add(key.lower())
+        per_car_dir = batch_root / key
         per_car_dir.mkdir(parents=True, exist_ok=True)
         result = convert_one(path, per_car_dir, include_mesh=include_mesh)
         log.write(result.log)
+        if result.success and result.zip_path:
+            parts.append((f"batch/{key}", result.zip_path))
         row = {"input": str(path.relative_to(src)), "success": result.success}
         row.update(result.summary)
         summary_rows.append(row)
@@ -167,7 +177,12 @@ def convert_batch(folder: str | Path, out_dir: Path, include_mesh: bool = True) 
 
     date_tag = _dt.date.today().strftime("%Y%m%d")
     zip_name = f"svj_ac_batch_{date_tag}_conv{UI_VERSION}.zip"
-    zip_path = pack_car.zip_folder(batch_root, out_dir / zip_name, arcname_base="batch")
+    # this run's cars only, each once (the staging folders also hold the unzipped content)
+    zip_path = pack_car.merge_zips(parts, out_dir / zip_name)
+    with zipfile.ZipFile(zip_path, "a", compression=zipfile.ZIP_DEFLATED) as zf:
+        info = zipfile.ZipInfo(filename="batch/batch_summary.csv", date_time=(1980, 1, 1, 0, 0, 0))
+        info.compress_type = zipfile.ZIP_DEFLATED
+        zf.writestr(info, csv_path.read_bytes())
     log.write(f"OK: wrote {zip_path.name} ({zip_path.stat().st_size} bytes)\n")
 
     return ConversionResult(

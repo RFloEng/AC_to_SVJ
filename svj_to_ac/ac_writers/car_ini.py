@@ -12,16 +12,17 @@ Sourcing order, per field:
 2. Canonical SVJ fields (chassis mass, wheelbase, vehicle_info, etc.)
    combined with whatever ``x_assettocorsa`` carries.
 
-Coordinate notes: ``GRAPHICS_OFFSET`` and ``FUELTANK.POSITION`` are AC
-vectors. The SVJ extension stores ``fuel_tank_position`` in AC axes
-already (the forward converter preserves it verbatim), so we pass it
-through without invoking :mod:`coords`.
+Coordinate notes: ``GRAPHICS_OFFSET`` is an AC vector.  The SVJ extension stores
+``fuel_tank_position`` in the file's vehicle axes (the forward converter turns AC's
+vector into them); the loader hands it over in SAE J670 and it goes back to AC axes
+here through :mod:`coords`.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
+from coords import svj_to_ac_point
 from svj_loader import SvjDoc
 
 from . import (
@@ -99,13 +100,14 @@ def _render_from_svj(doc: SvjDoc) -> str:
     # [WEIGHT]
     rules = (ext.raw.get("rules") if ext else None) or {}
     minimum = rules.get("min_weight") if rules else None
-    sections.append(format_section("WEIGHT", {"MINIMUM": int(round(minimum or ch.mass_total))}))
+    sections.append(format_section("WEIGHT", {"MINIMUM": minimum or ch.mass_total}))
 
     # [FUEL]
     fuel = {
-        "FUEL": int(ch.fuel_initial) if ch.fuel_initial is not None else None,
-        "MAX_FUEL": int(ch.fuel_capacity) if ch.fuel_capacity is not None else None,
-        "CONSUMPTION": 0.1,
+        "FUEL": ch.fuel_initial,
+        "MAX_FUEL": ch.fuel_capacity,
+        # litres per rpm and second at full throttle, as in AC's own cars (about 0.002-0.005)
+        "CONSUMPTION": ((ext.raw.get("fuel") if ext else None) or {}).get("consumption", 0.003),
     }
     if any(v is not None for v in fuel.values()):
         sections.append(format_section("FUEL", fuel))
@@ -113,7 +115,8 @@ def _render_from_svj(doc: SvjDoc) -> str:
     # [FUELTANK]
     ft = ext.fuel_tank_position if ext else None
     if ft:
-        sections.append(format_section("FUELTANK", {"POSITION": format_vec3(ft)}))
+        sections.append(format_section("FUELTANK", {"POSITION": format_vec3(
+            [round(v, 6) + 0.0 for v in svj_to_ac_point(ft)])}))
 
     # [RULES]
     if rules:

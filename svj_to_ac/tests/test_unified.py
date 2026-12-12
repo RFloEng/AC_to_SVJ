@@ -220,7 +220,7 @@ def test_sparse_corners_get_a_placeholder_geometry(tmp_path) -> None:
         d["suspension"][k]["topology"] = {"hardpoints": {"hub_centre": [0.0, 0.465, 0.0]}}
     doc = _load_dict(d, tmp_path)
     text = suspensions_ini.write(doc, tmp_path / "data").read_text(encoding="utf-8")
-    assert "PLACEHOLDER" in text and "WBCAR_TOP_FRONT" in text and _parse(text)["FRONT"]["TYPE"] == "1"
+    assert "PLACEHOLDER" in text and "WBCAR_TOP_FRONT" in text and _parse(text)["FRONT"]["TYPE"] == "DWB"
 
 
 def test_other_suspension_types_map_onto_ac_types(tmp_path) -> None:
@@ -230,7 +230,7 @@ def test_other_suspension_types_map_onto_ac_types(tmp_path) -> None:
         d["suspension"][k]["topology"]["system_type"] = "de_dion"
     doc = _load_dict(d, tmp_path)
     text = suspensions_ini.write(doc, tmp_path / "data").read_text(encoding="utf-8")
-    assert _parse(text)["REAR"]["TYPE"] == "3"                       # AC's solid axle
+    assert _parse(text)["REAR"]["TYPE"] == "DWB"       # AC's AXLE needs an [AXLE] section: DWB
 
 
 def test_tyres_given_as_short_magic_formula_blocks_are_fitted(tmp_path) -> None:

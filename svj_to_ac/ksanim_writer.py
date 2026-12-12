@@ -22,6 +22,7 @@ Format (little endian), as ``ksanim.py`` reads it: ``int32 version (2)``, ``int3
 from __future__ import annotations
 
 import math
+import re
 import struct
 from pathlib import Path
 
@@ -110,6 +111,13 @@ def movable_parts(doc) -> list[dict]:
     return list(out.values())
 
 
+def _safe_stem(name) -> str:
+    """An animation name from the file (untrusted) as a bare file name: no folders, no ``..``."""
+    s = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", str(name))
+    s = re.sub(r"\.{2,}", "_", s).strip(" .")
+    return s or "car_part"
+
+
 def node_names(doc) -> dict[str, str]:
     """``SVJ::body::<id>`` -> the node name the part had in AC, for the parts that came from AC: its animation
     addresses the node by that name."""
@@ -180,7 +188,10 @@ def write(doc, frames: dict, out_dir: Path, cg) -> tuple[list[Path], list[str]]:
             fs = _frames(p, fr, cg, loop="wiper" in anim.lower())
             blob += struct.pack("<i", len(nm)) + nm + struct.pack("<i", len(fs)) + fs.astype("<f4").tobytes()
         out_dir.mkdir(parents=True, exist_ok=True)
-        path = out_dir / f"{anim}.ksanim"
+        path = out_dir / f"{_safe_stem(anim)}.ksanim"
+        if path.resolve().parent != out_dir.resolve():
+            notes.append(f"animation {anim!r} skipped: it would be written outside animations/")
+            continue
         path.write_bytes(blob)
         files.append(path)
     if files:
@@ -193,14 +204,16 @@ def write(doc, frames: dict, out_dir: Path, cg) -> tuple[list[Path], list[str]]:
 # Suspension travel: SUSP_xx nodes and animations/car_SUSP_xx.ksanim           #
 # --------------------------------------------------------------------------- #
 #
-# Kunos' cars carry ``animations/car_SUSP_LF.ksanim``: 100 frames of the nodes that move with the wheel (hub, arms),
+# Kunos' cars carry ``animations/car_SUSP_LF.ksanim``: about 100 frames of the nodes that move with the wheel (hub, arms),
 # the first with the wheel at its lowest, the last at its highest, the middle one the static pose (about +-0.04 m).
 # Here the bodies of a corner's mechanism that are bound to a mesh node (the upright through the station's
-# ``visual``, arms and links through their own ``visual.node``) are moved by the loop-closure solver at 100 wheel
+# ``visual``, arms and links through their own ``visual.node``) are moved by the loop-closure solver at 101 wheel
 # travels and each node's local transform is written.  The upright node is named ``SUSP_<corner>``.
 
 SUSP_TRAVEL_M = 0.04
-SUSP_FRAMES = 100
+SUSP_FRAMES = 101                  # odd: frame 50 is exactly the static pose
+# shares of the travel tried, widest first, when the mechanism does not close over all of it
+SUSP_RANGE_STEPS = (1.0, 0.8, 0.6, 0.45, 0.3, 0.2, 0.1)
 _CORNER = {"fl": "LF", "fr": "RF", "rl": "LR", "rr": "RR"}
 
 
@@ -266,13 +279,22 @@ def write_suspension(doc, frames: dict, out_dir: Path, cg, travel: float = SUSP_
     for p in suspension_parts(doc):
         if p["node"] in frames:
             by_station.setdefault((p["station"], p["corner"]), []).append(p)
-    ts = np.linspace(-travel, travel, n)
     for (sid, corner), items in by_station.items():
-        try:
-            poses = _susp_poses(doc.raw, sid, ts)
-        except Exception as exc:                # noqa: BLE001 (SolveError, a missing joint, an odd file)
-            notes.append(f"{sid}: suspension animation skipped: {exc}")
+        poses, error = None, None
+        for share in SUSP_RANGE_STEPS:              # symmetric, so the middle frame stays static
+            ts = np.linspace(-travel * share, travel * share, n)
+            ts[n // 2] = 0.0
+            try:
+                poses = _susp_poses(doc.raw, sid, ts)
+                break
+            except Exception as exc:        # noqa: BLE001 (SolveError, a missing joint, an odd file)
+                error = exc
+        if poses is None:
+            notes.append(f"{sid}: suspension animation skipped: {error}")
             continue
+        if share < 1.0:
+            notes.append(f"{sid}: the mechanism does not close over +-{travel * 1000:.0f} mm: "
+                         f"animated over +-{travel * share * 1000:.0f} mm")
         tracks = []
         for p in items:
             fr = frames[p["node"]]

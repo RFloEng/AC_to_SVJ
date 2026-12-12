@@ -94,14 +94,21 @@ def _render_from_svj(doc: SvjDoc, *, out_dir: Path | None) -> str:
         block = _axle_block(doc, axle, ctx, out_dir=out_dir)
         sections.append(_render_axle_section(axle, block))
 
-    arb_front = _scalar_for_axle(doc, "FRONT", "arb_rate") or _canonical_scalar_default(
-        doc, "FRONT", "ARB", resolve_axle(doc, "FRONT")) or 0
-    arb_rear = _scalar_for_axle(doc, "REAR", "arb_rate") or _canonical_scalar_default(
-        doc, "REAR", "ARB", resolve_axle(doc, "REAR")) or 0
-    if arb_front or arb_rear:
-        sections.append(format_section("ARB", {"FRONT": arb_front, "REAR": arb_rear}))
+    arb_front, arb_rear = _arb_rate(doc, "FRONT"), _arb_rate(doc, "REAR")
+    if arb_front is not None or arb_rear is not None:
+        sections.append(format_section("ARB", {"FRONT": arb_front or 0, "REAR": arb_rear or 0}))
 
     return join_sections(sections)
+
+
+def _arb_rate(doc: SvjDoc, axle: str) -> float | None:
+    """[ARB] of an axle; ``0`` (no bar) is a value, None means the file says nothing."""
+    v = _scalar_for_axle(doc, axle, "arb_rate")
+    if v is None:
+        v = _canonical_scalar_default(doc, axle, "ARB", resolve_axle(doc, axle))
+    if v is None:
+        v = ((doc.assetto.raw.get("arb") if doc.assetto else None) or {}).get(axle.lower())
+    return v
 
 
 def _basic_block(doc: SvjDoc) -> dict[str, Any]:
@@ -121,7 +128,7 @@ def _basic_block(doc: SvjDoc) -> dict[str, Any]:
 def _render_axle_section(axle: str, block: dict[str, Any]) -> str:
     head = f"[{axle}]"
     lines: list[str] = [head]
-    lines.append(f"TYPE={format_value(block['TYPE'])}")
+    lines.append(f"TYPE={block['TYPE']}")
     for key in SCALAR_KEYS:
         if key in block and block[key] is not None:
             v = block[key]
@@ -144,17 +151,51 @@ def _axle_block(doc: SvjDoc, axle: str, ctx: AxleContext, *, out_dir: Path | Non
         if v is not None:
             block[key] = v
     pickups, trailing = _emit_pickups(doc, axle, ctx, out_dir=out_dir)
-    if not pickups:
-        # the file gives no suspension geometry (BeamNG's corners hold a hub centre only): a
-        # typical double wishbone for this track, so that the car loads, said so in the file
-        pickups, trailing = _placeholder_pickups(ctx), [
-            "PLACEHOLDER suspension geometry: the SVJ file has no hardpoints for this axle;",
-            "a typical double wishbone for this track was written instead."]
-        block["TYPE"] = 1
-        _log_warning(out_dir, f"{axle.lower()} axle has no suspension geometry: placeholder double wishbone")
+    ac_type, pickups, trailing = _complete_type(ctx, pickups, trailing, out_dir=out_dir)
+    block["TYPE"] = ac_type
     block["_pickups"] = pickups
     block["_trailing_comments"] = trailing
     return block
+
+
+# the keys AC needs for each TYPE this writer uses
+_STEER_KEYS = ("WBCAR_STEER", "WBTYRE_STEER")
+_REQUIRED = {
+    "DWB": ("WBCAR_TOP_FRONT", "WBCAR_TOP_REAR", "WBCAR_BOTTOM_FRONT", "WBCAR_BOTTOM_REAR",
+            "WBTYRE_TOP", "WBTYRE_BOTTOM"),
+    "STRUT": ("WBCAR_BOTTOM_FRONT", "WBCAR_BOTTOM_REAR", "STRUT_CAR", "STRUT_TYRE",
+              "WBTYRE_BOTTOM"),
+    "ML": tuple(f"JOINT{n}_{end}" for n in range(5) for end in ("CAR", "TYRE")),
+}
+
+
+def _complete_type(ctx: AxleContext, pickups: dict, trailing: list, *, out_dir: Path | None):
+    """The TYPE to write and its pickups.  A type is written only with all its keys; else
+    the axle gets a double wishbone, with a typical geometry when the file has none for it."""
+    axle = ctx.axle.lower()
+    ac_type = ctx.ac_type
+    if ac_type == "ML" and not all(k in pickups for k in _REQUIRED["ML"]):
+        ac_type = "DWB"
+    if ctx.system_type not in ("double_wishbone", "macpherson") and ac_type == "DWB" and pickups:
+        _log_warning(out_dir, f"{axle} axle: {ctx.system_type} has no AC type written here: DWB")
+    if all(k in pickups for k in _REQUIRED[ac_type]):
+        missing = [k for k in _STEER_KEYS if k not in pickups] if ac_type != "ML" else []
+        if missing:
+            typical = _placeholder_pickups(ctx)
+            pickups.update({k: typical[k] for k in missing})
+            _log_warning(out_dir, f"{axle} axle has no toe link: typical {', '.join(missing)} written")
+        return ac_type, pickups, trailing
+    # the file gives no usable suspension geometry (BeamNG's corners hold a hub centre only):
+    # a typical double wishbone for this track, so that the car loads, said so in the file.
+    # Keys AC does not read in a DWB (LINK_*, PANHARD_*, TRAIL_*) are kept beside it.
+    typical = _placeholder_pickups(ctx)
+    pickups = {**typical, **{k: v for k, v in pickups.items() if k not in typical}}
+    trailing = ["PLACEHOLDER suspension geometry: the SVJ file has no double-wishbone / strut",
+                "hardpoints for this axle; a typical double wishbone for this track was written."
+                ] + trailing
+    _log_warning(out_dir, f"{axle} axle has no {ctx.system_type} geometry AC can use: "
+                          "placeholder double wishbone")
+    return "DWB", pickups, trailing
 
 
 def _placeholder_pickups(ctx: AxleContext) -> dict[str, str]:
@@ -355,7 +396,7 @@ def _link_by_name(links, *names):
 def _emit_dwb(pickups, hardpoints, links, ctx):
     upper = _link_by_name(links, "upper_wishbone", "upper_arm", "upper_control")
     lower = _link_by_name(links, "lower_wishbone", "lower_arm", "lower_control")
-    tie = _link_by_name(links, "tie_rod", "steering")
+    tie = _link_by_name(links, "tie_rod", "steering", "toe_link")
     if upper:
         ib = upper.get("inboard_points") or []
         if len(ib) >= 2:
@@ -374,8 +415,14 @@ def _emit_dwb(pickups, hardpoints, links, ctx):
         pickups["WBTYRE_TOP"] = _pickup_value(hardpoints["upper_ball_joint"], ctx)
     if "lower_ball_joint" in hardpoints:
         pickups["WBTYRE_BOTTOM"] = _pickup_value(hardpoints["lower_ball_joint"], ctx)
-    if "steering_tie_rod_end" in hardpoints:
-        pickups["WBTYRE_STEER"] = _pickup_value(hardpoints["steering_tie_rod_end"], ctx)
+    end = _steer_end(hardpoints, tie)
+    if end:
+        pickups["WBTYRE_STEER"] = _pickup_value(end, ctx)
+
+
+def _steer_end(hardpoints, tie):
+    """The wheel end of the steering / toe link: a rear toe link's is under another name."""
+    return hardpoints.get("steering_tie_rod_end") or (tie or {}).get("outboard_point")
 
 
 def _emit_strut(pickups, hardpoints, links, ctx):
@@ -395,16 +442,24 @@ def _emit_strut(pickups, hardpoints, links, ctx):
         ob = strut.get("outboard_point")
         if ob:
             pickups["STRUT_TYRE"] = _pickup_value(ob, ctx)
-    tie = _link_by_name(links, "tie_rod", "steering")
+    tie = _link_by_name(links, "tie_rod", "steering", "toe_link")
     if tie:
         ib = tie.get("inboard_points") or []
         if ib:
             pickups["WBCAR_STEER"] = _pickup_value(ib[0], ctx)
-        if "steering_tie_rod_end" in hardpoints:
-            pickups["WBTYRE_STEER"] = _pickup_value(hardpoints["steering_tie_rod_end"], ctx)
+        end = _steer_end(hardpoints, tie)
+        if end:
+            pickups["WBTYRE_STEER"] = _pickup_value(end, ctx)
 
 
 def _emit_multilink(pickups, hardpoints, links, ctx):
+    rods = [l for l in links
+            if len(l.get("inboard_points") or []) == 1 and l.get("outboard_point")]
+    if len(rods) == 5 and len(links) == 5:          # a true five-link: AC's ML
+        for n, link in enumerate(sorted(rods, key=lambda l: str(l.get("name", "")))):
+            pickups[f"JOINT{n}_CAR"] = _pickup_value(link["inboard_points"][0], ctx)
+            pickups[f"JOINT{n}_TYRE"] = _pickup_value(link["outboard_point"], ctx)
+        return
     _emit_dwb(pickups, hardpoints, links, ctx)
     toe = _link_by_name(links, "toe")
     if toe:

@@ -199,13 +199,15 @@ def _mesh_candidates(doc: SvjDoc) -> list[Path]:
     bound = {b.get("visual", {}).get("mesh_ref") for b in (doc.raw.get("chassis") or {}).get("mass_bodies", [])
              if isinstance(b, dict) and b.get("visual")}
     meshes = sorted((m for m in meshes if isinstance(m, dict)), key=lambda m: 0 if m.get("id") in bound else 1)
+    import mesh_scene
+
     out: list[Path] = []
     for m in meshes:
         for key in ("uri", "preview"):
             u = m.get(key)
-            if isinstance(u, str) and u.lower().endswith(_MESH_EXT) and not u.startswith(("http:", "https:", "data:")):
-                p = (base / u)
-                if p.is_file() and p not in out:
+            if isinstance(u, str):
+                p = mesh_scene._local_path(base, u)           # only files next to the SVJ
+                if p is not None and p.suffix.lower() in _MESH_EXT and p.is_file() and p not in out:
                     out.append(p)
     return out
 
@@ -334,6 +336,22 @@ def zip_folder(
             info.external_attr = (0o644 & 0xFFFF) << 16
             with path.open("rb") as f:
                 zf.writestr(info, f.read())
+    return out_zip
+
+
+def merge_zips(parts: list[tuple[str, Path]], out_zip: Path) -> Path:
+    """One byte-deterministic zip of several: ``(folder inside the zip, zip)`` pairs."""
+    out_zip = Path(out_zip)
+    out_zip.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        for folder, part in sorted(parts, key=lambda p: (p[0], str(p[1]))):
+            with zipfile.ZipFile(part) as src:
+                for name in sorted(n for n in src.namelist() if not n.endswith("/")):
+                    info = zipfile.ZipInfo(filename=f"{folder}/{name}")
+                    info.date_time = (1980, 1, 1, 0, 0, 0)
+                    info.compress_type = zipfile.ZIP_DEFLATED
+                    info.external_attr = (0o644 & 0xFFFF) << 16
+                    zf.writestr(info, src.read(name))
     return out_zip
 
 

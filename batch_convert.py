@@ -223,8 +223,11 @@ def convert_one(job: dict, emit: Optional[Callable[[str], None]] = None) -> dict
         if job.get("include_thumbnail", True):
             thumb = find_car_thumbnail(car_path)
             if thumb is not None:
-                shutil.copy2(str(thumb), str(car_out / f"{stem}.thumbnail.jpg"))
-                put(f"ℹ Thumbnail: {thumb.parent.name}/preview.jpg")
+                try:                        # copyfile: no permission bits of a locked source
+                    shutil.copyfile(str(thumb), str(car_out / f"{stem}.thumbnail.jpg"))
+                    put(f"ℹ Thumbnail: {thumb.parent.name}/preview.jpg")
+                except OSError as ex:       # a locked preview.jpg must not fail the car
+                    put(f"⚠ Thumbnail not copied ({thumb.parent.name}/preview.jpg): {ex}")
 
         if include_plots and bench:
             for axle_key, br in bench.items():

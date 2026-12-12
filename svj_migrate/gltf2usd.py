@@ -1,5 +1,5 @@
 # Vendored from RFloEng/SVJ-standard-vehicle-json, tools/gltf2usd.py (commit af68666, Apache-2.0).
-# Changed: the import of mesh_check; textures are converted (base colour, normal, metallic-roughness, emissive, sampler wrap, as the standard's gltf2usd at a286bbd; its occlusion map is left out on purpose); animation of the nodes the caller names (derived from the SVJ joints, spec 22.10 rule 8).
+# Changed: the import of mesh_check; textures are converted (base colour, normal, metallic-roughness, emissive, sampler wrap, as the standard's gltf2usd at a286bbd; its occlusion map is left out on purpose); animation of the nodes the caller names (derived from the SVJ joints, spec 22.10 rule 8); buffer and image URIs confined to the asset's folder; CUBICSPLINE keys, rest pose from the node's TRS or matrix.
 #!/usr/bin/env python3
 """
 glTF / GLB -> OpenUSD converter for SVJ assets (spec §22.10).
@@ -64,6 +64,47 @@ def read_glb(path):
     return js, binary
 
 
+def _node_trs(node):
+    """``(translation, rotation xyzw, scale)`` of a node, from its TRS or from its ``matrix``."""
+    m = node.get("matrix")
+    if not (isinstance(m, list) and len(m) == 16):
+        return (list(node.get("translation") or [0.0, 0.0, 0.0]), list(node.get("rotation") or [0.0, 0.0, 0.0, 1.0]),
+                list(node.get("scale") or [1.0, 1.0, 1.0]))
+    cols = [[float(m[j * 4 + i]) for i in range(3)] for j in range(3)]          # column-major
+    scale = [math.sqrt(sum(c * c for c in col)) for col in cols]
+    a, b, c = cols
+    det = (a[0] * (b[1] * c[2] - b[2] * c[1]) - b[0] * (a[1] * c[2] - a[2] * c[1])
+           + c[0] * (a[1] * b[2] - a[2] * b[1]))
+    if det < 0:                                                                 # a mirrored node
+        scale[0] = -scale[0]
+    r = [[cols[j][i] / (scale[j] or 1.0) for j in range(3)] for i in range(3)]
+    tr = r[0][0] + r[1][1] + r[2][2]
+    if tr > 0:
+        s = 2.0 * math.sqrt(tr + 1.0)
+        q = [(r[2][1] - r[1][2]) / s, (r[0][2] - r[2][0]) / s, (r[1][0] - r[0][1]) / s, s / 4.0]
+    else:
+        i = max(range(3), key=lambda k: r[k][k])
+        j, k = (i + 1) % 3, (i + 2) % 3
+        s = 2.0 * math.sqrt(max(1.0 + r[i][i] - r[j][j] - r[k][k], 1e-12))
+        q = [0.0, 0.0, 0.0, (r[k][j] - r[j][k]) / s]
+        q[i], q[j], q[k] = s / 4.0, (r[j][i] + r[i][j]) / s, (r[k][i] + r[i][k]) / s
+    return [float(m[12]), float(m[13]), float(m[14])], q, scale
+
+
+def local_path(base_dir, uri):
+    """The file a relative ``uri`` of an asset names, when it stays inside ``base_dir``; else None.
+    The URI is URL-decoded first, so ``%2e%2e`` cannot slip through; schemes, drives and absolute
+    paths are refused."""
+    from pathlib import Path
+    from urllib.parse import unquote
+    rel = unquote(str(uri)).replace("\\", "/")
+    if not rel or "\0" in rel or ":" in rel or rel.startswith("/"):
+        return None
+    base = Path(base_dir).resolve()
+    path = (base / rel).resolve()
+    return path if path.is_relative_to(base) else None
+
+
 def _buffers(gltf, glb_bin, base_dir):
     out = []
     for i, b in enumerate(gltf.get("buffers") or []):
@@ -75,8 +116,10 @@ def _buffers(gltf, glb_bin, base_dir):
         elif uri.startswith("data:"):
             out.append(base64.b64decode(uri.split(",", 1)[1]))
         else:
-            with open(os.path.join(base_dir, uri), "rb") as f:
-                out.append(f.read())
+            path = local_path(base_dir, uri)
+            if path is None:
+                raise ConvertError(f"buffer {i}: uri {uri!r} points outside the asset's folder")
+            out.append(path.read_bytes())
     return out
 
 
@@ -180,8 +223,11 @@ def convert(src, dst, root_name="Root", animate=None):
         elif str(img.get("uri", "")).startswith("data:"):
             data = base64.b64decode(img["uri"].split(",", 1)[1])
         elif img.get("uri"):
-            with open(os.path.join(os.path.dirname(os.path.abspath(src)), img["uri"]), "rb") as f:
-                data = f.read()
+            path = local_path(os.path.dirname(os.path.abspath(src)), img["uri"])
+            if path is None:
+                notes.append(f"image {src_i}: uri points outside the asset's folder; not read")
+            else:
+                data = path.read_bytes()
         if not data:
             images[key] = None
             return None
@@ -351,14 +397,19 @@ def convert(src, dst, root_name="Root", animate=None):
                 skipped += 1
                 continue
             sm = a["samplers"][ch["sampler"]]
-            chans.append((ni, pth, read_accessor(gltf, buffers, sm["input"]), read_accessor(gltf, buffers, sm["output"])))
+            times = read_accessor(gltf, buffers, sm["input"])
+            vals = read_accessor(gltf, buffers, sm["output"])
+            if sm.get("interpolation") == "CUBICSPLINE":    # in-tangent, value, out-tangent per key
+                vals = vals[1::3]
+            chans.append((ni, pth, times, vals))
         if not chans:
             continue
         n_frames = max(round(t * fps) for _, _, times, _ in chans for t in times)
         for ni, pth, times, vals in chans:
             lst = anim_samples.setdefault(ni, {}).setdefault(pth, [])
             lst.extend((cursor + round(t * fps), v) for t, v in zip(times, vals))
-            lst.append((cursor + n_frames + 1, vals[0]))             # back to the rest pose
+            rest = _node_trs(nodes[ni])[("translation", "rotation", "scale").index(pth)]
+            lst.append((cursor + n_frames + 1, rest))                # back to the rest pose
         windows[a.get("name") or f"animation_{len(windows)}"] = {"start": cursor, "end": cursor + n_frames}
         cursor += n_frames + 3
 
@@ -373,8 +424,8 @@ def convert(src, dst, root_name="Root", animate=None):
         path = f"{parent_path}/{name}"
         x = UsdGeom.Xform.Define(stage, path)
         m = mc._local(n)
-        if i in anim_samples and "matrix" not in n:
-            tr, ro, sc = n.get("translation") or [0, 0, 0], n.get("rotation") or [0, 0, 0, 1], n.get("scale") or [1, 1, 1]
+        if i in anim_samples:
+            tr, ro, sc = _node_trs(n)
             top, rop, sop = x.AddTranslateOp(), x.AddOrientOp(), x.AddScaleOp()
             top.Set(Gf.Vec3d(*tr))
             rop.Set(Gf.Quatf(ro[3], ro[0], ro[1], ro[2]))

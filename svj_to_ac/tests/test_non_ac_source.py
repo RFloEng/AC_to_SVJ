@@ -219,8 +219,8 @@ class TestSuspensionsCanonical:
         assert float(parsed["FRONT"]["BASEY"]) == pytest.approx(0.32 - 0.45)
 
     def test_type_is_dwb(self, parsed) -> None:
-        # Topology system_type == double_wishbone -> AC TYPE = 1
-        assert int(float(parsed["FRONT"]["TYPE"])) == 1
+        # Topology system_type == double_wishbone -> AC TYPE = DWB
+        assert parsed["FRONT"]["TYPE"] == "DWB"
 
 
 # --------------------------------------------------------------------------- #
@@ -235,19 +235,11 @@ class TestBrakesCanonical:
         out = brakes_ini.write(doc, tmp_path)
         return parse_ini(out.read_text(encoding="utf-8"))
 
-    def test_front_max_torque(self, parsed) -> None:
-        assert float(parsed["FRONT"]["MAX_TORQUE"]) == pytest.approx(3600.0)
-
-    def test_rear_max_torque(self, parsed) -> None:
-        assert float(parsed["REAR"]["MAX_TORQUE"]) == pytest.approx(2400.0)
-
-    def test_disc_radius(self, parsed) -> None:
-        # outer_diameter 0.56 m -> radius 0.28
-        assert float(parsed["FRONT"]["DISC_RADIUS"]) == pytest.approx(0.28)
-        assert float(parsed["REAR"]["DISC_RADIUS"]) == pytest.approx(0.25)
+    def test_max_torque_is_front_plus_rear(self, parsed) -> None:
+        assert float(parsed["DATA"]["MAX_TORQUE"]) == pytest.approx(6000.0)
 
     def test_bias_preserved(self, parsed) -> None:
-        assert float(parsed["BRAKES"]["BIAS"]) == pytest.approx(0.58)
+        assert float(parsed["DATA"]["FRONT_SHARE"]) == pytest.approx(0.58)
 
 
 # --------------------------------------------------------------------------- #
@@ -296,4 +288,5 @@ class TestNativeOverridesWin:
         doc.assetto = SvjAssettoExt(raw={"brakes": {"front": {"MAX_TORQUE": 9999}}})
         out = brakes_ini.write(doc, tmp_path)
         parsed = parse_ini(out.read_text(encoding="utf-8"))
-        assert float(parsed["FRONT"]["MAX_TORQUE"]) == pytest.approx(9999)
+        data = parsed["DATA"]          # AC: one total torque and the front share
+        assert float(data["MAX_TORQUE"]) * float(data["FRONT_SHARE"]) == pytest.approx(9999, abs=1)

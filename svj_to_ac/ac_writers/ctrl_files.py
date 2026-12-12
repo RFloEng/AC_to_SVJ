@@ -46,6 +46,7 @@ canonical path with byte-faithful pass-through.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -99,7 +100,7 @@ def _controls_source(doc: SvjDoc) -> dict[str, Any]:
     for name, body in ctrls.items():
         if not isinstance(body, Mapping):
             continue
-        out[str(name).lower()] = dict(body)
+        out[re.sub(r"[^a-z0-9_-]", "_", str(name).lower())] = dict(body)
     return out
 
 
@@ -166,6 +167,7 @@ def _serialize_lut(
     # 1. Explicit external reference wins -- caller is asking for a separate file.
     ref = c.get("lut_ref")
     if isinstance(ref, str) and ref.strip():
+        ref = re.split(r"[\\/:]", ref.strip())[-1].lstrip(".") or f"{base_name}.lut"   # a bare file name
         pairs = _normalize_pairs(c.get("lut"))
         # External reference: we still emit the LUT file if pairs were
         # provided (otherwise we assume the caller copied it manually).

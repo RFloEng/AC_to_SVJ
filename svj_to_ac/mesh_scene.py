@@ -111,9 +111,11 @@ def _image_bytes(g, blob: bytes, src: int, base: Optional[Path]) -> tuple[Option
         if im.uri.startswith("data:"):
             import base64
             data = base64.b64decode(im.uri.split(",", 1)[1])
-        elif base is not None and (base / im.uri).is_file():
-            data = (base / im.uri).read_bytes()
-            name = Path(im.uri).stem
+        elif base is not None:
+            p = _local_path(base, im.uri)
+            if p is not None and p.is_file():
+                data = p.read_bytes()
+                name = p.stem
     ext = ".png"
     if data:
         if data[:3] == b"\xff\xd8\xff":
@@ -121,6 +123,17 @@ def _image_bytes(g, blob: bytes, src: int, base: Optional[Path]) -> tuple[Option
         elif data[:4] == b"DDS ":
             ext = ".dds"
     return data, name + ext
+
+
+def _local_path(base, uri):
+    """``uri`` of a mesh asset as a file inside ``base``, else None (see gltf2usd.local_path)."""
+    try:
+        from svj_migrate.gltf2usd import local_path
+    except ImportError:                              # run from inside svj_to_ac
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        from svj_migrate.gltf2usd import local_path
+    return local_path(base, uri)
 
 
 def _quat_matrix(q) -> np.ndarray:
@@ -142,7 +155,10 @@ def load_gltf(path: Path) -> SceneNode:
             import base64
             blob = base64.b64decode(uri.split(",", 1)[1])
         else:
-            blob = (path.parent / uri).read_bytes()
+            bp = _local_path(path.parent, uri)
+            if bp is None:
+                raise SceneError(f"{path.name}: buffer uri points outside the mesh's folder")
+            blob = bp.read_bytes()
     base = path.parent
 
     tex_cache: dict[int, Optional[SceneTexture]] = {}
@@ -231,6 +247,11 @@ def load_usd(path: Path) -> SceneNode:
     def read_asset(ap) -> Optional[bytes]:
         raw = ap.resolvedPath or ap.path
         if not raw:
+            return None
+        # "file.usdz[tex.png]" is a member of a package; either way the file must sit by the stage
+        outer = str(raw).split("[")[0]
+        folder = Path(path).resolve().parent
+        if not (folder / outer).resolve().is_relative_to(folder):
             return None
         try:
             a = Ar.GetResolver().OpenAsset(Ar.ResolvedPath(raw))

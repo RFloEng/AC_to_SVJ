@@ -127,38 +127,48 @@ def _render_from_svj(doc: SvjDoc, *, log_path: Path | None) -> str:
 
     sections: list[str] = [format_section("HEADER", {"VERSION": 10}),
                            format_section("COMPOUND_DEFAULT", {"INDEX": 0})]
-    n_front = len(front_keys)
-    n_rear = len(rear_keys)
-    multi = max(n_front, n_rear) > 1
-
     for idx, key in enumerate(front_keys):
-        suffix = f"_{idx}" if multi else ""
+        suffix = f"_{idx}" if idx else ""          # AC: FRONT, FRONT_1, FRONT_2...
         sec = _compound_section(
             f"FRONT{suffix}", sets[key], log_path=log_path, side="front", set_key=key,
-            wheel_load=_wheel_load(doc, "front"), fallback_size=_generic_set(doc, "front")
+            wheel_load=_wheel_load(doc, "front"), fallback_size=_generic_set(doc, "front"),
+            rim_radius=_ac_rim_radius(doc, key, sets[key])
         )
         sections.append(sec)
     for idx, key in enumerate(rear_keys):
-        suffix = f"_{idx}" if multi else ""
+        suffix = f"_{idx}" if idx else ""          # AC: FRONT, FRONT_1, FRONT_2...
         sec = _compound_section(
             f"REAR{suffix}", sets[key], log_path=log_path, side="rear", set_key=key,
-            wheel_load=_wheel_load(doc, "rear"), fallback_size=_generic_set(doc, "rear")
+            wheel_load=_wheel_load(doc, "rear"), fallback_size=_generic_set(doc, "rear"),
+            rim_radius=_ac_rim_radius(doc, key, sets[key])
         )
         sections.append(sec)
 
     # Thermal sections, if SVJ carries them.
     for idx, key in enumerate(front_keys):
-        suffix = f"_{idx}" if multi else ""
+        suffix = f"_{idx}" if idx else ""          # AC: FRONT, FRONT_1, FRONT_2...
         sec = _thermal_section(f"THERMAL_FRONT{suffix}", sets[key])
         if sec:
             sections.append(sec)
     for idx, key in enumerate(rear_keys):
-        suffix = f"_{idx}" if multi else ""
+        suffix = f"_{idx}" if idx else ""          # AC: FRONT, FRONT_1, FRONT_2...
         sec = _thermal_section(f"THERMAL_REAR{suffix}", sets[key])
         if sec:
             sections.append(sec)
 
     return join_sections(sections)
+
+
+def _ac_rim_radius(doc: SvjDoc, key: str, tset: Mapping[str, Any]) -> float | None:
+    """The car's own RIM_RADIUS (``x_assettocorsa.tyres``): AC's is not half the nominal rim
+    diameter.  Ignored when the rim in the file is a different one now."""
+    ext = (doc.assetto.raw.get("tyres") if doc.assetto else None) or {}
+    entry = ext.get(key) or {}
+    diameter = (tset.get("rim") or {}).get("diameter")
+    was = entry.get("rim_diameter")
+    if entry.get("rim_radius") and (not diameter or not was or abs(diameter - was) < 1e-3):
+        return entry["rim_radius"]
+    return None
 
 
 def _wheel_load(doc: SvjDoc, axle: str) -> float | None:
@@ -200,6 +210,7 @@ def _compound_section(
     set_key: str = "",
     wheel_load: float | None = None,
     fallback_size: Mapping[str, Any] | None = None,
+    rim_radius: float | None = None,
 ) -> str:
     """Render one ``[FRONT_N]``/``[REAR_N]`` section."""
     params = fit_ac_params(compound, log_path=log_path, side=side, wheel_load=wheel_load)
@@ -208,6 +219,8 @@ def _compound_section(
         params.setdefault("WIDTH", dims.get("section_width"))
         params.setdefault("RADIUS", (dims.get("overall_diameter") or 0) / 2 or None)
         params.setdefault("RIM_RADIUS", (rim.get("diameter") or 0) / 2 or None)
+    if rim_radius:
+        params["RIM_RADIUS"] = rim_radius
     # Preserve AC's canonical key order for clean diffs.
     block: dict[str, Any] = {}
     label, short = _compound_names(set_key, compound)

@@ -253,6 +253,10 @@ def load(path: str | Path, variant: str | None = None) -> SvjDoc:
         notes.append(f"tyre sets rewritten from SAE to ISO signs: {', '.join(rewritten)}")
     if frame_of(data) == "ISO_8855":               # SVJ 0.109+ default; the writers work in SAE J670 axes
         data, _ = _convert_frame(data, "SAE_J670")
+        ext = data.get("x_assettocorsa")             # an extension: the converter leaves it alone
+        if isinstance(ext, dict) and isinstance(ext.get("fuel_tank_position"), list):
+            x, y, z = ext["fuel_tank_position"]
+            ext["fuel_tank_position"] = [x, -y + 0.0, -z + 0.0]
         notes.append("axes: ISO 8855 file read in SAE J670 axes for the writers")
     data, unified_notes = normalize_unified(data)  # SVJ 0.100+: derive the corner blocks
     notes.extend(unified_notes)

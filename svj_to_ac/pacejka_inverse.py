@@ -111,6 +111,19 @@ def fit_ac_params(
     return fitted
 
 
+def _static_psi(compound: Mapping[str, Any]) -> float:
+    """PRESSURE_STATIC (psi) of a tyre set's ``pressure`` (Pa)."""
+    from units import pa_to_psi
+
+    pa = float(compound["pressure"])
+    model = compound.get("pressure_model") or {}
+    # older AC_to_SVJ files: a 210 kPa placeholder beside the car's real PRESSURE_STATIC
+    if pa == 210000.0 and compound.get("_est") and model.get("static_psi"):
+        return model["static_psi"]
+    psi = round(pa_to_psi(pa), 1)
+    return int(psi) if psi == int(psi) else psi
+
+
 def _geometry_and_pressure(compound: Mapping[str, Any], out: dict[str, Any]) -> None:
     """WIDTH, RADIUS, RIM_RADIUS, PRESSURE_STATIC, RATE and DAMP from the tyre set."""
     dims = compound.get("dimensions") or {}
@@ -127,9 +140,7 @@ def _geometry_and_pressure(compound: Mapping[str, Any], out: dict[str, Any]) -> 
         out["RIM_RADIUS"] = float(rim["diameter"]) / 2.0
     pressure = compound.get("pressure")
     if pressure is not None:
-        from units import pa_to_psi
-
-        out["PRESSURE_STATIC"] = int(round(pa_to_psi(float(pressure))))
+        out["PRESSURE_STATIC"] = _static_psi(compound)
     stiff = compound.get("stiffness") or {}
     cons = compound.get("construction") or {}
     vert = (stiff.get("vertical") if isinstance(stiff, Mapping) else None)         or (cons.get("vertical_stiffness") if isinstance(cons, Mapping) else None)
@@ -265,10 +276,7 @@ def _try_source_params(compound: Mapping[str, Any]) -> dict[str, Any] | None:
     # Static pressure: SVJ stores Pa; AC stores psi.
     pressure = compound.get("pressure")
     if pressure is not None:
-        # Pa -> psi via units.py to keep the grep guard rail happy.
-        from units import pa_to_psi
-
-        out["PRESSURE_STATIC"] = int(round(pa_to_psi(float(pressure))))
+        out["PRESSURE_STATIC"] = _static_psi(compound)
     elif "PRESSURE_REF_PSI" in src:
         out["PRESSURE_STATIC"] = int(round(float(src["PRESSURE_REF_PSI"])))
     return {k: v for k, v in out.items() if v is not None}
@@ -401,9 +409,7 @@ def _fit_least_squares(
         out["RIM_RADIUS"] = float(rim["diameter"]) / 2.0
     pressure = compound.get("pressure")
     if pressure is not None:
-        from units import pa_to_psi
-
-        out["PRESSURE_STATIC"] = int(round(pa_to_psi(float(pressure))))
+        out["PRESSURE_STATIC"] = _static_psi(compound)
 
     return {k: v for k, v in out.items() if v is not None}
 
@@ -437,9 +443,7 @@ def _conservative_defaults(
         out["RIM_RADIUS"] = float(rim["diameter"]) / 2.0
     pressure = compound.get("pressure")
     if pressure is not None:
-        from units import pa_to_psi
-
-        out["PRESSURE_STATIC"] = int(round(pa_to_psi(float(pressure))))
+        out["PRESSURE_STATIC"] = _static_psi(compound)
     return out
 
 

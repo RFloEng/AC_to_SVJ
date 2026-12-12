@@ -100,7 +100,7 @@ def main():
         "altitude_sensitivity":      e.get("altitude_sensitivity") == 0.10,
         "fuel_consumption_k":        e.get("fuel_consumption_k") == 0.00005,
         "damage engine captured":    "engine" in x_ac.get("damage", {}),
-        "shift_up_time parsed":      dr.get("shift_up_time") == 80.0,
+        "shift_up_time parsed":      dr.get("shift_up_time") == 0.08,      # SVJ seconds (AC: 80 ms)
         "gearbox inertia":           dr.get("inertia") == 0.025,
         "diff type LSD":             svj["powertrain"]["differentials"][0]["type"] == "lsd_clutch",
         "driver_aids autoblip":      "autoblip" in x_ac.get("driver_aids", {}),

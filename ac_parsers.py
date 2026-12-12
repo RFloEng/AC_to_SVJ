@@ -124,6 +124,11 @@ def _camber_rad(sec) -> Optional[float]:
     return None if d is None else math.radians(d)
 
 
+def _first_set(*vals):
+    """The first value that is written at all (``0`` counts; ``None`` / empty do not)."""
+    return next((v for v in vals if v is not None and str(v).strip() != ""), None)
+
+
 def _first(*vals, default=None):
     for v in vals:
         r = _m(v)
@@ -462,6 +467,8 @@ HARDPOINT_KEYS = [
     "LINK_3_CAR", "LINK_3_AXLE",
     "PANHARD_CAR", "PANHARD_AXLE",
     "WATTS_CAR",  "WATTS_AXLE",
+    # TYPE=ML: five links, body end and wheel end (same frames as WBCAR_* / WBTYRE_*)
+    *(f"JOINT{n}_{end}" for n in range(5) for end in ("CAR", "TYRE")),
     # Trailing-arm / semi-trailing-arm (rare in stock AC, present in mods)
     "TRAIL_CAR", "TRAIL_AXLE",
     "SEMI_TRAIL_CAR", "SEMI_TRAIL_AXLE",
@@ -627,23 +634,51 @@ def parse_bumpstop_tables(ini: dict, data_dir: Optional[Path]) -> dict:
 # ─── brakes.ini additions ─────────────────────────────────────────────────────
 
 def parse_brakes(ini: dict) -> dict:
+    """AC writes one ``[DATA]`` section: ``MAX_TORQUE``, ``FRONT_SHARE`` (front fraction),
+    ``HANDBRAKE_TORQUE``, ``COCKPIT_ADJUSTABLE``, ``ADJUST_STEP`` (percent).  The wheel torque
+    of an axle is ``MAX_TORQUE`` times its share.  The old ``[FRONT]`` / ``[REAR]`` /
+    ``[BRAKES]`` / ``[HANDBRAKE]`` layout is read when ``[DATA]`` is absent."""
+    data = ini.get("DATA", {})
     f = ini.get("FRONT", {})
     r = ini.get("REAR", ini.get("BRAKES", {}))
     b = ini.get("BRAKES", {})
     hb = ini.get("HANDBRAKE", {})
+    front = {k: _m(v) for k, v in f.items() if _m(v) is not None}
+    rear = {k: _m(v) for k, v in r.items() if _m(v) is not None}
+    bias = _f(_first_set(b.get("BIAS"), f.get("BIAS")), 0.6)
+    adj = _b(b.get("COCKPIT_ADJUSTABLE"))
+    step = _m(b.get("BIAS_STEP"))
+    handbrake = {
+        "max_torque": _m(hb.get("MAX_TORQUE")),
+        "ratio":      _m(hb.get("RATIO")),
+        "curve":      hb.get("CURVE"),
+    } if hb else None
+    raw = {key: _m(data.get(name)) for key, name in (
+        ("max_torque", "MAX_TORQUE"), ("front_share", "FRONT_SHARE"),
+        ("handbrake_torque", "HANDBRAKE_TORQUE"), ("cockpit_adjustable", "COCKPIT_ADJUSTABLE"),
+        ("adjust_step", "ADJUST_STEP")) if _m(data.get(name)) is not None}
+    if "front_share" in raw:
+        bias = raw["front_share"]
+    if "max_torque" in raw:
+        front["MAX_TORQUE"] = raw["max_torque"] * bias
+        rear["MAX_TORQUE"] = raw["max_torque"] * (1.0 - bias)
+    if "cockpit_adjustable" in raw:
+        adj = bool(raw["cockpit_adjustable"])
+    if "adjust_step" in raw:
+        step = round(raw["adjust_step"] / 100.0, 6)
+    if "handbrake_torque" in raw:
+        handbrake = ({"max_torque": raw["handbrake_torque"]}
+                     if raw["handbrake_torque"] > 0 else None)
     return {
-        "front":  {k: _m(v) for k, v in f.items() if _m(v) is not None},
-        "rear":   {k: _m(v) for k, v in r.items() if _m(v) is not None},
-        "bias":           _f(b.get("BIAS") or f.get("BIAS"), 0.6),
-        "cockpit_adj":    _b(b.get("COCKPIT_ADJUSTABLE")),
-        "bias_step":      _m(b.get("BIAS_STEP")),
+        "front":          front,
+        "rear":           rear,
+        "bias":           bias,
+        "cockpit_adj":    adj,
+        "bias_step":      step,
         "bias_min":       _m(b.get("BIAS_MIN")),
         "bias_max":       _m(b.get("BIAS_MAX")),
-        "handbrake": {
-            "max_torque": _m(hb.get("MAX_TORQUE")),
-            "ratio":      _m(hb.get("RATIO")),
-            "curve":      hb.get("CURVE"),
-        } if hb else None,
+        "handbrake":      handbrake,
+        "data":           raw or None,
     }
 
 
@@ -659,6 +694,7 @@ def parse_aero(ini_aero: dict, ini_wing: Optional[dict], data_dir: Optional[Path
         "cl_rear":      _f(body.get("REAR") or body.get("CL_REAR"), 0.0),
         "wind_mult":    _m(body.get("WIND_MULT")),
         "damage_k":     _m(body.get("DAMAGE_K")),
+        "has_body":     bool(body),
         "wings":        [],
         "drs":          None,
     }
@@ -684,6 +720,15 @@ def parse_aero(ini_aero: dict, ini_wing: Optional[dict], data_dir: Optional[Path
         if data_dir and lut_cd:
             w["aoa_cd_curve"] = _resolve_lut(data_dir, lut_cd)
         w = {k: v for k, v in w.items() if v is not None}
+        # AC's own section and tables, to write the wing back as it is
+        w["index"] = i
+        w["section"] = dict(sec)
+        w["luts"] = {}
+        for key, ref in sec.items():
+            if key.startswith("LUT_") and ref and not str(ref).strip().startswith("("):
+                pairs = _resolve_lut(data_dir, ref) if data_dir else None
+                if pairs:
+                    w["luts"][str(ref).strip()] = [list(p) for p in pairs]
         out["wings"].append(w)
 
     # Separate wing.ini (CSP active aero)
@@ -707,19 +752,19 @@ COMPOUND_SUFFIXES = ["", "_1", "_2", "_3", "_4", "_5", "_6", "_7"]
 
 def detect_tyre_compounds(ini: dict) -> list[tuple[str, str]]:
     """
-    AC supports multiple compounds as [FRONT_0]/[REAR_0], [FRONT_1]/[REAR_1]…
-    Returns list of (front_section_name, rear_section_name) pairs actually
-    present.  If only the plain [FRONT]/[REAR] exist, returns one pair.
+    AC names compounds [FRONT]/[REAR], [FRONT_1]/[REAR_1], [FRONT_2]…; a few files
+    number the first one [FRONT_0].  Returns list of (front_section_name,
+    rear_section_name) pairs actually present, the first compound first.
     """
     pairs: list[tuple[str, str]] = []
-    for i in range(8):
+    if ("FRONT" in ini or "REAR" in ini) and "FRONT_0" not in ini:
+        pairs.append(("FRONT", "REAR"))
+    for i in range(16):
         fn = f"FRONT_{i}"
         rn = f"REAR_{i}"
         if fn in ini or rn in ini:
             pairs.append((fn if fn in ini else "FRONT",
                           rn if rn in ini else "REAR"))
-    if not pairs and ("FRONT" in ini or "REAR" in ini):
-        pairs.append(("FRONT", "REAR"))
     return pairs
 
 

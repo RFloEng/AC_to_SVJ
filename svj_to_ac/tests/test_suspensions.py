@@ -183,7 +183,7 @@ class TestCanonicalDWBFromMx5:
         return parse_ini(out.read_text(encoding="utf-8"))
 
     def test_front_is_dwb(self, written_ini) -> None:
-        assert int(float(written_ini["FRONT"]["TYPE"])) == SYSTEM_TYPE_TO_AC["double_wishbone"]
+        assert written_ini["FRONT"]["TYPE"] == SYSTEM_TYPE_TO_AC["double_wishbone"] == "DWB"
 
     def test_track_scalar_matches(self, written_ini) -> None:
         assert float(written_ini["FRONT"]["TRACK"]) == pytest.approx(1.496, abs=1e-6)
@@ -299,15 +299,16 @@ _FIXTURES = {
     ],
 }
 
-# AC TYPE -> required key names that MUST appear for that type.
+# system_type -> required key names that MUST appear (AC reads the DWB / STRUT ones; the
+# others are kept beside a placeholder double wishbone, see _complete_type).
 _REQUIRED_KEYS = {
-    0: {"WBCAR_BOTTOM_FRONT", "WBCAR_BOTTOM_REAR", "STRUT_CAR", "STRUT_TYRE"},
-    1: {"WBCAR_TOP_FRONT", "WBCAR_TOP_REAR", "WBCAR_BOTTOM_FRONT", "WBCAR_BOTTOM_REAR",
+    "macpherson": {"WBCAR_BOTTOM_FRONT", "WBCAR_BOTTOM_REAR", "STRUT_CAR", "STRUT_TYRE"},
+    "double_wishbone": {"WBCAR_TOP_FRONT", "WBCAR_TOP_REAR", "WBCAR_BOTTOM_FRONT", "WBCAR_BOTTOM_REAR",
         "WBTYRE_TOP", "WBTYRE_BOTTOM"},
-    2: {"WBCAR_TOP_FRONT", "WBCAR_BOTTOM_FRONT", "WBCAR_TIE", "WBTYRE_TOP", "WBTYRE_BOTTOM"},
-    3: {"LINK_0_CAR", "LINK_0_AXLE", "PANHARD_CAR", "PANHARD_AXLE"},
-    4: {"TRAIL_CAR", "TRAIL_TYRE"},
-    5: {"SEMI_TRAIL_CAR", "SEMI_TRAIL_TYRE"},
+    "multi_link": {"WBCAR_TOP_FRONT", "WBCAR_BOTTOM_FRONT", "WBCAR_TIE", "WBTYRE_TOP", "WBTYRE_BOTTOM"},
+    "solid_axle": {"LINK_0_CAR", "LINK_0_AXLE", "PANHARD_CAR", "PANHARD_AXLE"},
+    "trailing_arm": {"TRAIL_CAR", "TRAIL_TYRE"},
+    "semi_trailing_arm": {"SEMI_TRAIL_CAR", "SEMI_TRAIL_TYRE"},
 }
 
 
@@ -317,8 +318,10 @@ def test_all_six_types_emit_required_keys(system_type: str, tmp_path: Path) -> N
     out = suspensions_ini.write(doc, tmp_path)
     parsed = parse_ini(out.read_text(encoding="utf-8"))
     ac_type = SYSTEM_TYPE_TO_AC[system_type]
-    assert int(float(parsed["FRONT"]["TYPE"])) == ac_type
-    required = _REQUIRED_KEYS[ac_type]
+    if system_type == "multi_link":             # not five single links: written as DWB
+        ac_type = "DWB"
+    assert parsed["FRONT"]["TYPE"] == ac_type
+    required = _REQUIRED_KEYS[system_type]
     missing = required - set(parsed["FRONT"])
     assert not missing, f"{system_type}: missing pickup keys {missing}"
 

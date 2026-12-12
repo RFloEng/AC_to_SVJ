@@ -164,8 +164,15 @@ def list_archive_cars(archive_path: Path) -> list[ArchiveCar]:
     for prefix, f in sorted(roots.items()):
         parts = [p for p in prefix.split("/") if p]
         name = parts[-1] if parts else archive_path.stem
+        if not _safe_name(name):
+            continue                          # '..' as a car folder would unpack outside the destination
         cars.append(ArchiveCar(archive_path, prefix, name, f["data"], f["acd"]))
     return cars
+
+
+def _safe_name(name: str) -> bool:
+    """A car folder name that stays one folder below wherever it is created."""
+    return bool(name.strip(" .")) and not re.search(r'[\\/:\x00]', name)
 
 
 def scan_archive_folder(folder: Path,
@@ -226,6 +233,8 @@ def extract_car(car: ArchiveCar, dest_root: Path, include_skins: bool = True) ->
     :class:`ArchiveToolError` for a .rar / .7z that 7-Zip cannot extract.
     """
     dest = Path(dest_root) / car.name
+    if not _safe_name(car.name) or dest.resolve().parent != Path(dest_root).resolve():
+        raise ValueError(f"{car.archive_path.name}: unsafe car folder name {car.name!r}")
     dest.mkdir(parents=True, exist_ok=True)
     wanted: list[str] = []
     total = 0

@@ -4,6 +4,25 @@ All notable changes are documented here.
 
 ## [Unreleased]
 
+### Safety and AC round-trip fidelity fixes
+
+- Untrusted names stay in their folder: animation and controller names, table references, archive
+  car folders, mesh / image / buffer `uri`. A locked `preview.jpg` no longer fails a car.
+- `brakes.ini`: AC's `[DATA]` section is read and written (old layout still read).
+- `TOTALMASS` is read and kept. `suspensions.ini` `TYPE` is written by name (`DWB`, `STRUT`, `ML`;
+  `ML` is read); rear toe links are written; `[ARB]` 0 stays 0.
+- `drivetrain.ini`: shift times (now seconds in the SVJ), reverse, clutch, diff locks,
+  `[AWD]` / `[AWD2]`, shift profiles. No invented `REAR_BIAS` for AWD.
+- `aero.ini`: wings named `BODY` are kept, with tables, size and gains; no invented body.
+- Fuel tank axes, consumption (default 0.003, was 0.1), tyre pressure, `RIM_RADIUS`.
+- The first tyre compound (`[FRONT]`) is no longer dropped beside `[FRONT_1]`; compounds are
+  written as `[FRONT]`, `[FRONT_1]`, not `[FRONT_0]`.
+- `gltf2usd`: CUBICSPLINE, rest pose from the node, animated `matrix` nodes.
+- Suspension animation: 101 frames; a travel that does not close is narrowed, not dropped.
+- SVJ -> AC batch: same-named files stay apart; the combined zip holds each car once.
+- `pytest` runs from the root; batch output is in `.gitignore`.
+- Tests: 147 converter, 267 SVJ -> AC.
+
 ### SVJ -> AC: suspension travel (`SUSP_xx`), native AC files, gltf2usd parity
 
 - `ksanim_writer.write_suspension` names each wheel station's upright node `SUSP_LF/RF/LR/RR` and writes
