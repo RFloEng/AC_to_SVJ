@@ -305,8 +305,8 @@ Vertical shift: `chassis_z_offset = −rolling_radius`.
 | `DWB` / `1` | `double_wishbone` | upper / lower wishbone, tie rod / toe link | `DWB` |
 | `ML` | `multi_link` | five rods (`JOINT0`..`JOINT4`) | `ML` |
 | `2` / `MULTILINK` | `multi_link` | arms plus synthesised lateral and toe links | `DWB` |
-| `AXLE` / `3` | `solid_axle` | trailing links, Panhard or Watts | `DWB` (note in the log) |
-| `4` / `5` | trailing / semi-trailing arm | arm pivot and outer | `DWB` (note in the log) |
+| `AXLE` / `3` | `solid_axle` | the rods of `[AXLE]` | `AXLE` + `[AXLE]` (rear; a front solid axle becomes `DWB`) |
+| `4` / `5` | trailing / semi-trailing arm | arm pivot and outer | `DWB` with the arm's motion (note in the log) |
 
 ## What the AC round trip keeps
 

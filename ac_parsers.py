@@ -631,6 +631,26 @@ def parse_bumpstop_tables(ini: dict, data_dir: Optional[Path]) -> dict:
     return out
 
 
+# ─── suspensions.ini [AXLE]: the links of AC's solid axle ─────────────────────
+
+def parse_solid_axle(ini: dict) -> dict:
+    """``[AXLE]`` of a ``TYPE=AXLE`` car (AC has it at the rear): ``LINK_COUNT`` rigid rods
+    ``J<n>_CAR`` -> ``J<n>_AXLE``, both ends measured from the middle of the axle (X from
+    the centreline, Y from the wheel centre, Z forward).  Returns ``{"links": [...],
+    "extra": {...}}``, or ``{}`` without a usable link."""
+    sec = ini.get("AXLE") or {}
+    links = []
+    count = _m(sec.get("LINK_COUNT"))
+    for n in range(int(count) if count and 0 < count <= 16 else 16):
+        car, axle = _parse_vec3(sec.get(f"J{n}_CAR")), _parse_vec3(sec.get(f"J{n}_AXLE"))
+        if car and axle:
+            links.append({"n": n, "car": car, "axle": axle})
+    if not links:
+        return {}
+    extra = {k.lower(): _m(sec.get(k)) for k in ("TORQUE_REACTION", "ATTACH_REL_POS", "LEAF_SPRING_LAT_K")}
+    return {"links": links, "extra": {k: v for k, v in extra.items() if v is not None}}
+
+
 # ─── brakes.ini additions ─────────────────────────────────────────────────────
 
 def parse_brakes(ini: dict) -> dict:

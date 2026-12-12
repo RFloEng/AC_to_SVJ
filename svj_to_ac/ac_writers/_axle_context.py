@@ -21,8 +21,8 @@ from coords import pickup_lateral_to_ac, pickup_z_to_ac
 from svj_loader import SvjChassis, SvjDoc
 
 # AC ``TYPE`` per SVJ ``system_type``: AC reads names, and only the ones whose keys this
-# package writes are used.  Everything else becomes a double wishbone (said in the log):
-# AC's AXLE needs its own [AXLE] section and it has no trailing-arm type.
+# package writes are used.  A rear solid axle with its rods is switched to AXLE by the
+# writer; a trailing arm (AC has no such type) becomes the DWB with the same motion.
 SYSTEM_TYPE_TO_AC: dict[str, str] = {
     "macpherson": "STRUT",
     "double_wishbone": "DWB",

@@ -83,7 +83,7 @@ import numpy as np
 
 from ac_parsers import (
     parse_ini, parse_lut,
-    parse_engine, parse_drivetrain, parse_suspension_axle,
+    parse_engine, parse_drivetrain, parse_suspension_axle, parse_solid_axle,
     parse_damper_tables, parse_bumpstop_tables, parse_inline_lut,
     parse_brakes, parse_aero, parse_car_extras, _num,
     detect_tyre_compounds, parse_tyre_extras, parse_tyre_thermal,
@@ -732,6 +732,30 @@ def build_corner(corner_id: str, susp_axle: dict,
                 "_est_note": "Watts-linkage lateral-location rod.",
             })
 
+    # ── AC's own solid axle: [AXLE] rods, measured from the middle of the axle ──
+    solid = susp_axle.get("solid_axle")
+    if sys_type == "solid_axle" and solid and not is_front:
+        def _axle_point(p):                       # AC X is to the left, as in the KN5
+            return [round(axle_x + p[2], 4), round(-p[0], 4), round(chassis_z_offset - p[1], 4)]
+        side, across = [], []
+        for ln in solid["links"]:
+            a, b = _axle_point(ln["car"]), _axle_point(ln["axle"])
+            if a[1] * y_sign > 0.02 and b[1] * y_sign > 0.02:
+                side.append((a, b))
+            elif not (abs(a[1]) > 0.02 and abs(b[1]) > 0.02 and a[1] * b[1] > 0):
+                across.append((a, b))             # crosses the car: locates it sideways
+        side.sort(key=lambda t: -(t[0][2] + t[1][2]))            # Z down: the lowest first
+        names = ["lower_link", "upper_link"] + [f"link_{i}" for i in range(3, 17)]
+        named = [(names[i], t) for i, t in enumerate(side)]
+        named += [("panhard_rod" if i == 0 else f"panhard_rod_{i + 1}", t) for i, t in enumerate(across)]
+        links = []
+        for stale in ("upper_link_end", "lower_link_end"):
+            hp_svj.pop(stale, None)
+        for name, (car, end) in named:
+            hp_svj[f"{name}_end"] = end
+            links.append({"name": name, "type": "rod", "inboard_points": [car],
+                          "outboard_ref": f"hardpoints.{name}_end"})
+
     # ── Trailing-arm / Semi-trailing-arm explicit pickups (TYPE=4 / TYPE=5) ──
     # Optional: some AC mods expose a dedicated single pivot pair instead of
     # (or in addition to) the WBCAR_TOP/BOTTOM pair. If present, emit the arm
@@ -1339,6 +1363,10 @@ def build_svj(ini_files: dict, cm_meta: Optional[dict] = None,
     # ── Suspension parsed blocks ─────────────────────────────────────────────
     sa_f = parse_suspension_axle(sf)
     sa_r = parse_suspension_axle(sr)
+    solid = parse_solid_axle(s) if susp_type(sa_r.get("type", "0")) == "solid_axle" else {}
+    if solid:
+        sa_r["solid_axle"] = solid
+        log.append(f"✓ Solid rear axle: {len(solid['links'])} links of [AXLE]")
     _attach_csp_tables(sa_f, sa_r, parsed, data_dir, log)
     _attach_arb(sa_f, sa_r, parsed, log)
     _attach_cosmic(sa_f, sa_r, parsed, log)
@@ -1979,6 +2007,8 @@ def build_svj(ini_files: dict, cm_meta: Optional[dict] = None,
         x_ac["fuel"] = {"consumption": consumption}
     if arb_raw:
         x_ac["arb"] = arb_raw
+    if solid:
+        x_ac["solid_axle"] = solid["extra"]
     if tyre_raw:
         x_ac["tyres"] = tyre_raw
     if br.get("data"):   x_ac["brakes"]          = br["data"]

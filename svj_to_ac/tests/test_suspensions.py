@@ -307,8 +307,8 @@ _REQUIRED_KEYS = {
         "WBTYRE_TOP", "WBTYRE_BOTTOM"},
     "multi_link": {"WBCAR_TOP_FRONT", "WBCAR_BOTTOM_FRONT", "WBCAR_TIE", "WBTYRE_TOP", "WBTYRE_BOTTOM"},
     "solid_axle": {"LINK_0_CAR", "LINK_0_AXLE", "PANHARD_CAR", "PANHARD_AXLE"},
-    "trailing_arm": {"TRAIL_CAR", "TRAIL_TYRE"},
-    "semi_trailing_arm": {"SEMI_TRAIL_CAR", "SEMI_TRAIL_TYRE"},
+    "trailing_arm": {"WBCAR_TOP_FRONT", "WBCAR_BOTTOM_FRONT", "WBCAR_STEER", "WBTYRE_TOP", "WBTYRE_BOTTOM", "WBTYRE_STEER"},
+    "semi_trailing_arm": {"WBCAR_TOP_FRONT", "WBCAR_BOTTOM_FRONT", "WBCAR_STEER", "WBTYRE_TOP", "WBTYRE_BOTTOM", "WBTYRE_STEER"},
 }
 
 

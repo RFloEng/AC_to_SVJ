@@ -89,10 +89,17 @@ def _render_from_svj(doc: SvjDoc, *, out_dir: Path | None) -> str:
     if basic:
         sections.append(format_section("BASIC", basic))
 
+    solid = None
     for axle in ("FRONT", "REAR"):
         ctx = resolve_axle(doc, axle)
         block = _axle_block(doc, axle, ctx, out_dir=out_dir)
+        if axle == "REAR" and ctx.system_type == "solid_axle":
+            solid = _solid_axle_section(doc, ctx)
+            if solid:                               # AC's own solid axle: [AXLE] holds the links
+                block.update(TYPE="AXLE", _pickups={}, _trailing_comments=[])
         sections.append(_render_axle_section(axle, block))
+    if solid:
+        sections.append(solid)
 
     arb_front, arb_rear = _arb_rate(doc, "FRONT"), _arb_rate(doc, "REAR")
     if arb_front is not None or arb_rear is not None:
@@ -150,6 +157,9 @@ def _axle_block(doc: SvjDoc, axle: str, ctx: AxleContext, *, out_dir: Path | Non
             v = _canonical_scalar_default(doc, axle, key, ctx)
         if v is not None:
             block[key] = v
+    if axle == "REAR" and ctx.system_type == "solid_axle" and _solid_axle_section(doc, ctx):
+        block["_pickups"], block["_trailing_comments"] = {}, []
+        return block                                # no pickups here, and no placeholder warning
     pickups, trailing = _emit_pickups(doc, axle, ctx, out_dir=out_dir)
     ac_type, pickups, trailing = _complete_type(ctx, pickups, trailing, out_dir=out_dir)
     block["TYPE"] = ac_type
@@ -176,7 +186,8 @@ def _complete_type(ctx: AxleContext, pickups: dict, trailing: list, *, out_dir: 
     ac_type = ctx.ac_type
     if ac_type == "ML" and not all(k in pickups for k in _REQUIRED["ML"]):
         ac_type = "DWB"
-    if ctx.system_type not in ("double_wishbone", "macpherson") and ac_type == "DWB" and pickups:
+    if ctx.system_type not in ("double_wishbone", "macpherson", "trailing_arm", "semi_trailing_arm") \
+            and ac_type == "DWB" and pickups:
         _log_warning(out_dir, f"{axle} axle: {ctx.system_type} has no AC type written here: DWB")
     if all(k in pickups for k in _REQUIRED[ac_type]):
         missing = [k for k in _STEER_KEYS if k not in pickups] if ac_type != "ML" else []
@@ -364,10 +375,8 @@ def _emit_pickups(doc: SvjDoc, axle: str, ctx: AxleContext, *, out_dir: Path | N
         _emit_multilink(pickups, hardpoints_svj, links, ctx)
     elif st == "solid_axle":
         _emit_solid_axle(pickups, trailing, hardpoints_svj, links, ctx, out_dir=out_dir)
-    elif st == "trailing_arm":
-        _emit_trailing_arm(pickups, hardpoints_svj, links, ctx)
-    elif st == "semi_trailing_arm":
-        _emit_semi_trailing_arm(pickups, hardpoints_svj, links, ctx)
+    elif st in ("trailing_arm", "semi_trailing_arm"):
+        _emit_arm(pickups, hardpoints_svj, links, ctx, out_dir=out_dir)
     return pickups, trailing
 
 
@@ -510,26 +519,79 @@ def _emit_solid_axle(pickups, trailing, hardpoints, links, ctx, *, out_dir):
             pickups["WATTS_AXLE"] = _pickup_value(ob_w, ctx)
 
 
-def _emit_trailing_arm(pickups, hardpoints, links, ctx):
-    arm = _link_by_name(links, "trailing")
-    if arm:
-        ib = arm.get("inboard_points") or []
-        ob = arm.get("outboard_point")
-        if ib:
-            pickups["TRAIL_CAR"] = _pickup_value(ib[0], ctx)
-        if ob:
-            pickups["TRAIL_TYRE"] = _pickup_value(ob, ctx)
+def _emit_arm(pickups, hardpoints, links, ctx, *, out_dir):
+    """A trailing or semi-trailing arm as the double wishbone that moves the same way.
+
+    AC has no arm type.  With every body-side point of a DWB on the arm's pivot axis, the
+    five AC links leave the upright one freedom, turning about that axis: the arm's motion.
+    Camber, toe and the wheel's path therefore follow the arm exactly (rear axle; on a
+    steered axle the steering is not reproduced)."""
+    if _link_by_name(links, "trailing_arm_upper", "trailing_upper") and "upper_ball_joint" in hardpoints:
+        _emit_dwb(pickups, hardpoints,                  # AC's own two arms (from a TYPE=4/5 car)
+                  [dict(l, name=str(l.get("name", "")).replace("semi_", "").replace("trailing_arm_", "")
+                        + "_wishbone") if "trailing_arm_" in str(l.get("name", "")) else l for l in links], ctx)
+        return
+    arm = _link_by_name(links, "trailing", "leading")
+    pivots = [p for p in ((arm or {}).get("inboard_points") or []) if len(p) == 3]
+    if not pivots or ctx.wheel_center is None:
+        return
+    wx, wy, wz = ctx.wheel_center
+    inward = -1.0 if wy > 0 else 1.0
+    a = [float(v) for v in pivots[0]]
+    u = [float(q) - float(p) for p, q in zip(pivots[0], pivots[-1])]
+    if abs(u[1]) < 1e-3:                               # one pivot, or no lateral run: a transverse axis
+        u = [0.0, 1.0, 0.0]
+        if ctx.system_type == "semi_trailing_arm":
+            _log_warning(out_dir, f"{ctx.axle.lower()} axle: one pivot only, the semi-trailing axis "
+                                  "is taken as transverse")
+
+    def on_axis(inboard: float) -> list[float]:
+        t = (wy + inward * inboard - a[1]) / u[1]
+        return [p + t * d for p, d in zip(a, u)]
+
+    def at_wheel(dx: float, inboard: float, up: float) -> list[float]:
+        return [wx + dx, wy + inward * inboard, wz - up]
+
+    points = {
+        "WBCAR_TOP_FRONT": on_axis(0.12), "WBCAR_TOP_REAR": on_axis(0.42),
+        "WBCAR_BOTTOM_FRONT": on_axis(0.18), "WBCAR_BOTTOM_REAR": on_axis(0.50),
+        "WBCAR_STEER": on_axis(0.60),
+        "WBTYRE_TOP": at_wheel(-0.05, 0.12, 0.12), "WBTYRE_BOTTOM": at_wheel(0.05, 0.09, -0.10),
+        "WBTYRE_STEER": at_wheel(-0.12, 0.07, 0.0),
+    }
+    pickups.update({k: _pickup_value(v, ctx) for k, v in points.items()})
+    _log_warning(out_dir, f"{ctx.axle.lower()} axle: {ctx.system_type} written as the double wishbone "
+                          "with the same motion (body-side points on the pivot axis); not tried in the game")
 
 
-def _emit_semi_trailing_arm(pickups, hardpoints, links, ctx):
-    arm = _link_by_name(links, "semi_trailing", "semi-trailing")
-    if arm:
-        ib = arm.get("inboard_points") or []
-        ob = arm.get("outboard_point")
-        if ib:
-            pickups["SEMI_TRAIL_CAR"] = _pickup_value(ib[0], ctx)
-        if ob:
-            pickups["SEMI_TRAIL_TYRE"] = _pickup_value(ob, ctx)
+def _solid_axle_section(doc: SvjDoc, ctx: AxleContext) -> str | None:
+    """AC's ``[AXLE]``: the rods of the two rear corners, each once.  None with fewer than four
+    (the axle would not be held), except on an axle that came from AC: a leaf-sprung one
+    there has three."""
+    rods: dict = {}
+    for key in ("RL", "RR"):
+        corner = doc.suspension.corners.get(key)
+        for link in ((corner.topology or {}).get("links") or []) if corner else []:
+            ib, ob = link.get("inboard_points") or [], link.get("outboard_point")
+            if len(ib) == 1 and ob:
+                ends = tuple(tuple(round(float(v), 4) for v in p) for p in (ib[0], ob))
+                rods[ends] = None               # both corners list a transverse rod
+    extra = (doc.assetto.raw.get("solid_axle") if doc.assetto else None)
+    if len(rods) < (4 if extra is None else 1):
+        return None
+    wx = ctx.wheel_center[0] if ctx.wheel_center else 0.0
+    wz = ctx.wheel_center[2] if ctx.wheel_center else -ctx.rolling_radius
+
+    def point(p):
+        return format_vec3([round(-p[1], 6), round(wz - p[2], 6), round(p[0] - wx, 6)])
+
+    lines = ["[AXLE]", f"LINK_COUNT={len(rods)}"]
+    for n, (car, end) in enumerate(rods):
+        lines += [f"J{n}_CAR={point(car)}", f"J{n}_AXLE={point(end)}"]
+    if extra is None:                                    # not from AC: neutral values
+        extra = {"torque_reaction": 0, "attach_rel_pos": 0.5, "leaf_spring_lat_k": 0}
+    lines += [f"{k.upper()}={format_value(v)}" for k, v in extra.items()]
+    return "\n".join(lines)
 
 
 def _log_warning(out_dir: Path | None, message: str) -> None:

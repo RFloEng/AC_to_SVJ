@@ -4,6 +4,15 @@ All notable changes are documented here.
 
 ## [Unreleased]
 
+### Solid axles and trailing arms
+
+- `TYPE=AXLE`: the rods of `[AXLE]` are now read (they were not: the SVJ got links made from the unused `WBCAR_*` keys) and written back.
+  Checked on 272 installed cars: all convert, and on 271 the rods, `TYPE` and the `[AXLE]` settings come back to within 2 mm; the other
+  writes one rod twice and gets it back once. The rods may come back in another order. AC's X is
+  taken as pointing left, as in the KN5; not confirmed in the game.
+- A trailing or semi-trailing arm is written as the double wishbone whose body-side points are on the arm's pivot axis (same motion on a
+  rear axle; a steered axle's steering is not reproduced). Not tried in the game.
+
 ### Safety and AC round-trip fidelity fixes
 
 - Untrusted names stay in their folder: animation and controller names, table references, archive
