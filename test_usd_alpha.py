@@ -136,3 +136,32 @@ def test_metallic_roughness_and_emissive_textures_and_wrap(tmp_path):
     import pytest
     assert list(tex["tex_roughness"].GetInput("scale").Get())[1:3] == pytest.approx([0.4, 0.9])
     assert tex["tex_roughness"].GetInput("wrapS").Get() == "clamp" and tex["tex_roughness"].GetInput("wrapT").Get() == "mirror"
+
+
+def test_every_uv_set_is_converted_and_the_base_colour_set_is_st(tmp_path):
+    """Spec 22.11: the base colour's set is `st`, swapped with set 0; V is flipped on every set."""
+    pos = struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0)
+    uv0 = struct.pack("<6f", 0, 0, 1, 0, 0, 0.25)
+    uv1 = struct.pack("<6f", 0, 0, 1, 0, 0, 0.75)
+    buf = pos + uv0 + uv1
+    g = _gltf("OPAQUE")
+    uri = "data:application/octet-stream;base64," + base64.b64encode(buf).decode()
+    g["buffers"] = [{"byteLength": len(buf), "uri": uri}]
+    g["bufferViews"] = [{"buffer": 0, "byteOffset": 0, "byteLength": 36}, {"buffer": 0, "byteOffset": 36, "byteLength": 24},
+                        {"buffer": 0, "byteOffset": 60, "byteLength": 24}]
+    g["accessors"] += [{"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC2"},
+                       {"bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC2"}]
+    g["meshes"][0]["primitives"][0]["attributes"] = {"POSITION": 0, "TEXCOORD_0": 1, "TEXCOORD_1": 2}
+    g["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"] = {"index": 0, "texCoord": 1}
+    src = tmp_path / "uv.gltf"
+    src.write_text(json.dumps(g))
+    dst = str(tmp_path / "uv.usda")
+    gltf2usd.convert(str(src), dst, "Car")
+    stage = Usd.Stage.Open(dst)
+    _STAGES.append(stage)
+    mesh = next(p for p in stage.Traverse() if p.GetTypeName() == "Mesh")
+    st, st1 = mesh.GetAttribute("primvars:st").Get(), mesh.GetAttribute("primvars:st1").Get()
+    assert abs(st[2][1] - 0.25) < 1e-6          # the base colour set (TEXCOORD_1, v = 0.75) is `st`, V flipped
+    assert abs(st1[2][1] - 0.75) < 1e-6         # TEXCOORD_0 (v = 0.25) became `st1`
+    reader = next(p for p in stage.Traverse() if p.GetName().startswith("stReader_diffuseColor"))
+    assert UsdShade.Shader(reader).GetInput("varname").Get() == "st"

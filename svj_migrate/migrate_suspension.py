@@ -1,5 +1,5 @@
-# Vendored from RFloEng/SVJ-standard-vehicle-json, svj-py/svj/migrate_suspension.py (commit 8564da9, Apache-2.0).
-# Only the import lines were changed.
+# Vendored from RFloEng/SVJ-standard-vehicle-json, svj-py/svj/migrate_suspension.py (commit fa153f7, Apache-2.0).
+# Only the import lines and the wheel hinge axis (frame-dependent, see LOCAL CHANGE) were changed.
 """
 SVJ Suspension Migration (to v0.100)
 ====================================
@@ -37,7 +37,7 @@ import math
 import re
 import sys
 
-from . import naming as cc
+from . import constraints_check as cc
 from .multibody_check import infer_joint_types
 from .suspension_view import _MAP_TYPE, _PREFIX, _hardpoint, _mean, _norm, _pos, _slug, _stations, _sub, quat_z_to
 
@@ -143,6 +143,12 @@ def _keep_link_data(body, ln, pts, notes_here):
     for i, pt in enumerate(pts[2:], start=3):
         body.setdefault("markers", {}).setdefault(f"pickup_{i}", {"position": [round(x, 6) for x in pt]})
         notes_here.append(f"link '{ln.get('name')}': inboard point {i} kept as marker pickup_{i} (no joint)")
+
+
+# LOCAL CHANGE: the wheel hinge axis follows the document frame (+Y in ISO 8855, -Y in SAE J670: +Z to the vehicle left).
+def _wheel_axis(doc):
+    from .frame import frame_of, ISO
+    return [0.0, 1.0, 0.0] if frame_of(doc) == ISO else [0.0, -1.0, 0.0]
 
 
 def migrate(doc):
@@ -264,7 +270,7 @@ def migrate(doc):
                 wb["visual"] = wvis
             add_body(wb)
         if wc:
-            joint(f"hinge_{wheel_id}", "revolute", carrier, wheel_id, wc, [0.0, -1.0, 0.0])   # +Z to the vehicle left (SAE -Y): positive = forward rolling (spec 24.4, v0.111)
+            joint(f"hinge_{wheel_id}", "revolute", carrier, wheel_id, wc, _wheel_axis(doc))
         else:
             notes_here.append("no wheel_center hardpoint: the wheel is not connected to its carrier")
 

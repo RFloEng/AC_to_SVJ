@@ -662,6 +662,78 @@ def _handbrake(torque: Optional[float]) -> Optional[dict]:
             "_note": "AC HANDBRAKE_TORQUE, taken as the torque of each rear wheel (not checked in the game)"}
 
 
+PHYSICS_STEP = 1.0 / 333.0       # s: AC runs its physics at 333 Hz; the turbo LAG_UP / LAG_DN are per-step filter factors
+
+
+def lag_to_time_constant(k: Optional[float]) -> Optional[float]:
+    """First-order time constant (s) of a per-step filter factor ``k`` (0 < k < 1): ``-dt / ln k``.
+    An assumption about how AC applies ``LAG_UP`` / ``LAG_DN`` (not checked in the game)."""
+    import math
+    return -PHYSICS_STEP / math.log(k) if k and 0.0 < k < 1.0 else None
+
+
+def time_constant_to_lag(tau: Optional[float]) -> Optional[float]:
+    import math
+    return math.exp(-PHYSICS_STEP / tau) if tau and tau > 0 else None
+
+
+def chargers_from_turbos(turbos: list, has_bov: bool, max_rpm: Optional[float] = None) -> Optional[dict]:
+    """SVJ ``engine.aspiration`` (spec 10.3.2, ``boost`` of v0.116) from the ``[TURBO_n]`` sections: pressures in Pa
+    (gauge), time constants from the AC lag factors."""
+    chargers = []
+    for t in turbos or []:
+        boost: dict = {}
+        if t.get("max_boost") is not None and t["max_boost"] >= 0:
+            boost["max_pressure"] = t["max_boost"] * 1e5
+        up, dn = lag_to_time_constant(t.get("lag_up")), lag_to_time_constant(t.get("lag_down"))
+        if up:
+            boost["spool_time_up"] = round(up, 4)
+        if dn:
+            boost["spool_time_down"] = round(dn, 4)
+        if t.get("wastegate") is not None and t["wastegate"] >= 0:
+            boost["wastegate_pressure"] = t["wastegate"] * 1e5
+        if t.get("reference_rpm"):
+            boost["active_rpm"] = [0.0, float(max_rpm or t["reference_rpm"])]
+        c = {"id": t.get("id", "turbo"), "kind": "turbo", "blow_off": bool(has_bov)}
+        if boost:
+            c["boost"] = boost
+        chargers.append(c)
+    return {"type": "turbo", "chargers": chargers} if chargers else None
+
+
+def parse_electronics(ini: dict, resolve_lut=None) -> dict:
+    """``electronics.ini`` -> SVJ ``abs`` / ``tc`` aids (v0.118 ``levels[]``) and the raw sections (``raw``).
+
+    AC states one slip-ratio limit per aid (``SLIP_RATIO_LIMIT``) and, optionally, a ``CURVE`` lookup table of
+    ``level -> limit``.  SVJ asks for a slip window; a limit is a window of zero width ``[v, v]``.  With a CURVE the
+    level whose limit is nearest to ``SLIP_RATIO_LIMIT`` is taken as the active one (AC does not say which it starts in).
+    ``PRESENT`` is ``enabled``; ``ACTIVE`` (starts on or off) stays in ``raw``."""
+    out: dict = {"raw": {k: dict(v) for k, v in ini.items()}}
+    for sec, key in (("ABS", "abs"), ("TRACTION_CONTROL", "tc")):
+        s = ini.get(sec)
+        if not s:
+            continue
+        aid: dict = {"enabled": bool(_i(s.get("PRESENT"), 0))}
+        limit = _num(s.get("SLIP_RATIO_LIMIT"))
+        rate = _num(s.get("RATE_HZ"))
+        min_kmh = _num(s.get("MIN_SPEED_KMH"))
+        curve = resolve_lut(s.get("CURVE")) if (resolve_lut and s.get("CURVE")) else None
+        levels = [{"name": f"level {int(i)}", "slip_target": [v, v]} for i, v in (curve or []) if v > 0]
+        if levels:
+            aid["levels"] = levels
+            ref = limit if limit else levels[0]["slip_target"][0]
+            aid["active_level"] = min(range(len(levels)), key=lambda n: abs(levels[n]["slip_target"][0] - ref))
+            limit = levels[aid["active_level"]]["slip_target"][0]
+        if limit and limit > 0:
+            aid["slip_target" if key == "abs" else "slip_threshold"] = [limit, limit] if key == "abs" else limit
+        if rate and rate > 0:
+            aid["cycle_rate" if key == "abs" else "update_rate"] = rate
+        if min_kmh and min_kmh > 0:
+            aid["min_speed"] = min_kmh / 3.6
+        out[key] = aid
+    return out
+
+
 def parse_brakes(ini: dict) -> dict:
     """AC writes one ``[DATA]`` section: ``MAX_TORQUE``, ``FRONT_SHARE`` (front fraction),
     ``HANDBRAKE_TORQUE``, ``COCKPIT_ADJUSTABLE``, ``ADJUST_STEP`` (percent).  The wheel torque

@@ -1,4 +1,4 @@
-# Vendored from RFloEng/SVJ-standard-vehicle-json, tools/setup_check.py (commit a286bbd, Apache-2.0).
+# Vendored from RFloEng/SVJ-standard-vehicle-json, svj-py/svj/setups.py (commit fa153f7, Apache-2.0).
 # Only the import lines were changed.
 #!/usr/bin/env python3
 """

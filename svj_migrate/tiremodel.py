@@ -1,5 +1,5 @@
-# Vendored from RFloEng/SVJ-standard-vehicle-json, tools/tire_model.py (commit 8564da9, Apache-2.0).
-# Unchanged except for this header.
+# Vendored from RFloEng/SVJ-standard-vehicle-json, svj-py/svj/tiremodel.py (commit fa153f7, Apache-2.0).
+# Only the import lines were changed.
 #!/usr/bin/env python3
 """
 SVJ tyre force evaluator: the Magic Formula of a tyre set's `pacejka` block (spec §11.6, §11.13).
@@ -33,10 +33,13 @@ Usage:
     python tools/tire_model.py file.svj.json                         # every tyre set: characteristics at its reference load
     python tools/tire_model.py file.svj.json --set front_205_45r17 --fz 4000 --sweep alpha --range 0.3 --steps 13
     python tools/tire_model.py file.svj.json --set front_205_45r17 --sweep kappa --alpha 0.05
+    python tools/tire_model.py file.svj.json --surface track.stj.json --surface-id gravel    # on an STJ surface (spec §11.5)
 """
 
 import json
+import copy
 import math
+from pathlib import Path
 import sys
 
 _EPS = 1e-9
@@ -56,6 +59,8 @@ class Params:
         self.lam = {k: 1.0 for k in SCALING_KEYS}
         self.lam.update({k: float(v) for k, v in (scaling or {}).items() if k in SCALING_KEYS and isinstance(v, (int, float))})
         self.Fz0, self.p0, self.R0, self.V0 = Fz0, p0, R0, V0
+        if self.lam["LFZO"] <= 0:
+            raise ValueError("scaling.LFZO must be positive (it scales the reference load)")
 
     def has_combined(self):
         return any(isinstance(self.comb.get(k), (int, float)) and self.comb[k] != 0 for k in ("rCx1", "rCy1"))
@@ -186,6 +191,8 @@ def forces(p, Fz, kappa=0.0, alpha=0.0, gamma=0.0, pressure=None, Vx=None, combi
     g = lambda d, k: d.get(k, 0.0)
     Fz0p = L["LFZO"] * p.Fz0
     dfz = (Fz - Fz0p) / Fz0p
+    if pressure is not None and pressure <= 0:
+        raise ValueError("inflation pressure must be positive (absolute Pa)")
     pi = pressure if pressure is not None else p.p0
     dpi = (pi - p.p0) / p.p0 if (p.p0 and pi is not None) else 0.0
     R0 = p.R0 or 0.0
@@ -299,6 +306,58 @@ def forces(p, Fz, kappa=0.0, alpha=0.0, gamma=0.0, pressure=None, Vx=None, combi
 
 
 # ── derived quantities ─────────────────────────────────────────────────────────
+# ── driving on a track surface (spec §11.5) ──────────────────────────────────
+def surface_factors(surface, tyre_class=None):
+    """mf_scaling of an STJ surface object as a tyre of `tyre_class` sees it: by_tyre_class[tyre_class].mf_scaling
+    over the generic factors, factor by factor (STJ spec §6.3)."""
+    out = _group(surface.get("mf_scaling"))
+    if tyre_class:
+        out.update(_group(((surface.get("by_tyre_class") or {}).get(tyre_class) or {}).get("mf_scaling")))
+    return out
+
+
+def load_surface(path, surface_id, tyre_class=None):
+    """surface_factors of surfaces.library[surface_id] in an STJ file in plain JSON. STJ's `$ref` and override files
+    are not resolved, and a USD track is not read: write it out with STJ's `tools/stj_usd.py extract` first."""
+    path = Path(path)
+    if path.suffix.lower() != ".json":
+        raise ValueError(f"{path.name}: only a plain JSON STJ file can be read here (STJ: tools/stj_usd.py extract)")
+    surfaces = json.loads(path.read_text(encoding="utf-8")).get("surfaces") or {}
+    library = surfaces.get("library") or {}
+    if surface_id not in library:
+        raise ValueError(f"no surface '{surface_id}' in {path.name}")
+    entry = library[surface_id]
+    out = surface_factors(entry, tyre_class)
+    over = (entry.get("by_tyre_class") or {}).get(tyre_class) or {}
+    base = (surfaces.get("reference_mu") or {}).get(tyre_class)
+    if "mu" in over and base:                    # absolute mu replaces LMUX and LMUY (STJ spec §6.5)
+        out["LMUX"] = out["LMUY"] = over["mu"]["peak"] / base["peak"]
+    return out
+
+
+def fitted_on(tire_set, base_dir="."):
+    """The factors of the surface the set was fitted on (reference.surface); {} for STJ-REF, where it is absent."""
+    ref = (tire_set.get("reference") or {}).get("surface")
+    if ref is None or ref == "STJ-REF":
+        return {}
+    if not isinstance(ref, dict):
+        raise ValueError(f"reference.surface: the only name is 'STJ-REF', not {ref!r}")
+    if "uri" in ref or "surface" in ref:
+        if not ("uri" in ref and "surface" in ref) or "mf_scaling" in ref:
+            raise ValueError("reference.surface: a pointer has uri and surface, and no mf_scaling of its own")
+        return load_surface(Path(base_dir) / ref["uri"], ref["surface"], tire_set.get("tyre_class"))
+    return _group(ref.get("mf_scaling"))
+
+
+def on_surface(p, tire_set, factors, base_dir="."):
+    """Params for the tyre on a surface with these STJ factors (surface_factors, load_surface):
+    lambda_eff = lambda_tyre * lambda_surface / lambda_fitted_on, a factor a side leaves out being 1 there."""
+    reference = fitted_on(tire_set, base_dir)
+    out = copy.copy(p)
+    out.lam = {k: v * factors.get(k, 1.0) / reference.get(k, 1.0) for k, v in p.lam.items()}
+    return out
+
+
 def sweep_alpha(p, Fz, alphas, kappa=0.0, gamma=0.0, pressure=None, combined=True):
     return [(a, forces(p, Fz, kappa, a, gamma, pressure, None, combined)) for a in alphas]
 
@@ -341,6 +400,12 @@ def main(argv):
         return 1
     for n in names:
         p = params(sets[n], n)
+        if opt("--surface"):
+            if not opt("--surface-id"):
+                print("--surface needs --surface-id")
+                return 2
+            factors = load_surface(opt("--surface"), opt("--surface-id"), sets[n].get("tyre_class"))
+            p = on_surface(p, sets[n], factors, Path(argv[0]).parent)
         Fz = float(opt("--fz", p.Fz0))
         gamma = float(opt("--gamma", 0.0))
         pr = float(opt("--pressure")) if opt("--pressure") else None

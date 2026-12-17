@@ -11,6 +11,21 @@ All notable changes are documented here.
   the torque of each rear wheel (not checked in the game). `svj_to_ac` reads both forms, and `SUPPORTED_VERSION` is 0.120: the fields of 0.113 to 0.120 that it
   does not use (cameras, scripts, ABS/TC levels, boost, clutch capacity, differential speed curve, tyre class) are ignored, with a note in the log.
 - `svj_migrate/svj.schema.json` is the standard's schema (Apache-2.0); `test_schema_conformance.py` validates the converter's output against it.
+- **ABS and traction control** (0.118): `electronics.ini` is read (it was not before, and the file written for AC had no `[ABS]` or `[TRACTION_CONTROL]`).
+  `brakes.abs` and `driver_controls.traction_control` get `enabled` (`PRESENT`), the slip limit, `cycle_rate` / `update_rate` (`RATE_HZ`), `min_speed`, and
+  `levels[]` + `active_level` from the `CURVE` table. AC gives a limit, not a window, so `slip_target` is `[v, v]`; the starting level is the one nearest to
+  `SLIP_RATIO_LIMIT` (AC does not say). Back to AC the sections and the level table (`abs_settings.lut`, `tc_settings.lut`) are written; `[EDL]` is carried.
+- **Turbo boost** (0.116): `[TURBO_n]` becomes `aspiration.chargers[].boost` (`max_pressure` and `wastegate_pressure` in Pa, `spool_time_up/down` from
+  `LAG_UP/LAG_DN`). `LAG_*` are taken as per-step filter factors of AC's 333 Hz physics (`tau = -dt / ln k`), an assumption not checked in the game. The AC values
+  stay in `engine.turbos`, and `[TURBO_n]` / `[BOV]` are now written back to `engine.ini` (before, a turbo car came back without its turbo).
+- **`svj_migrate/` re-vendored from the standard's `svj-py/svj/`** (commit fa153f7, SVJ 0.120; the code left `tools/`): the loop solver (faster, same
+  results), constraint algebra, multibody, setups, variants, frame, tyre model and the suspension migration. One local change: the wheel hinge axis follows the
+  document's frame (the standard now assumes ISO 8855; the converter migrates in SAE J670), so the SVJ and the animations stay as they were; checked on five real
+  cars (identical SVJ) and by the suite.
+- **UV portability profile** (spec 22.11) in `gltf2usd.py`: every UV set is converted (`st`, `st1`, ...), the base colour's set is `st`, each texture reads the set
+  it declares, and V is flipped on every set. Our URI confinement, texture handling and the omitted occlusion map are kept.
+- **Driver camera** (0.117): `dash_cam.ini` (the eye point) is carried like the other game files and becomes `cameras[]` (`kind: "driver"`); an edited position is
+  written back. AC's other cameras (`cameras.ini`) stay in `x_assettocorsa.native_files`. Needs the KN5 (the placement), as the other game files do.
 
 ### Solid axles and trailing arms
 

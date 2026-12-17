@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "svj_to_ac"))
 
 import ac_native_files as N                                     # noqa: E402
+from ac_parsers import parse_ini                           # noqa: E402
 import ac_parsers as P                                          # noqa: E402
 from ac_writers import native_files_ini as W                    # noqa: E402
 
@@ -27,8 +28,8 @@ def _data(tmp_path):
     return d
 
 
-def _doc(entries, cg=(-1.0, 0.0, -0.4)):
-    return SimpleNamespace(assetto=SimpleNamespace(raw={"native_files": entries}),
+def _doc(entries, cg=(-1.0, 0.0, -0.4), cameras=None):
+    return SimpleNamespace(assetto=SimpleNamespace(raw={"native_files": entries}), raw={"cameras": cameras or []},
                            chassis=SimpleNamespace(center_of_gravity=list(cg)))
 
 
@@ -70,3 +71,21 @@ def test_without_a_placement_cameras_stay_in_the_kn5_space(tmp_path) -> None:
 
 def test_nothing_without_the_block(tmp_path) -> None:
     assert W.write(_doc({}), tmp_path / "x") == []
+
+
+def test_the_driver_camera_is_the_dash_cam(tmp_path) -> None:
+    import converter
+    nat = {"dash_cam.ini": {"frame": "ISO_8855", "sections": {"DASH_CAM": {"POS": [0.1, 0.35, 0.9], "EXP": "20"}}}}
+    cam = converter._driver_camera({"native_files": nat})
+    assert cam["kind"] == "driver" and cam["default"] and cam["position"] == [0.1, 0.35, 0.9]
+    assert converter._driver_camera({"native_files": {"dash_cam.ini": {"frame": "kn5_model", "sections": {}}}}) is None
+    # back to AC: the SVJ's camera (edited) wins over the carried file, EXP stays
+    edited = [{"id": "driver", "kind": "driver", "position": [0.2, -0.4, -0.8]}]       # SAE, as the loader gives it
+    (out,) = W.write(_doc(nat, cameras=edited), tmp_path)
+    assert out.name == "dash_cam.ini"
+    sec = parse_ini(out.read_text(encoding="utf-8"))["DASH_CAM"]
+    assert [float(v) for v in sec["POS"].split(",")] == pytest.approx([0.4, 0.8 - 0.4, 0.2 + 1.0], abs=1e-4)
+    assert sec["EXP"] == "20"
+    # an SVJ from another simulator, with no dash_cam.ini: the file is written from the camera alone
+    (out,) = W.write(_doc({}, cameras=edited), tmp_path / "b")
+    assert "POS" in parse_ini(out.read_text(encoding="utf-8"))["DASH_CAM"]

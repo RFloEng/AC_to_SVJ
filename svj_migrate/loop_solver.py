@@ -1,4 +1,4 @@
-# Vendored from RFloEng/SVJ-standard-vehicle-json, tools/loop_solver.py (commit 4cb783c, Apache-2.0).
+# Vendored from RFloEng/SVJ-standard-vehicle-json, svj-py/svj/loopsolver.py (commit fa153f7, Apache-2.0).
 # Only the import lines were changed.
 #!/usr/bin/env python3
 """
@@ -26,6 +26,7 @@ Usage:
     python tools/loop_solver.py file.svj.json --station FL --range 0.08 --steps 9
     python tools/loop_solver.py file.svj.json --station FL --steer 0.02     # rack at +20 mm
     python tools/loop_solver.py file.svj.json --check-alignment             # declared alignment vs geometry
+    python tools/loop_solver.py file.svj.json --check-motion-ratio          # declared spring/damper motion ratios vs geometry
 
 Approximations: bushing compliance is not applied (joints are rigid), except that a bushing direction with a rate below
     SOFT_RATE is left free (a twist beam's torsion); wheel spin is not
@@ -247,26 +248,48 @@ def solve(doc, travel=None, joint_values=None, start=None, max_iter=60, tol=1e-9
                 X[b] = _transform(xv[6 * i:6 * i + 6])
             return X
 
-        def resid(xv):
-            X = state(xv)
-            r = []
-            for c in cjoints:
-                r += _joint_residuals(doc, c, X)
-            for c in pres:
+        # The residual vector is a list of segments (one per joint, prescribed coordinate or station); a segment depends
+        # only on the transforms of the bodies it names, so the finite-difference Jacobian re-evaluates just the
+        # segments that touch the perturbed body. Same inputs, same numbers as a full re-evaluation.
+        segs = [("j", c, {c.get("body_a"), c.get("body_b")} & cset) for c in cjoints]
+        segs += [("p", c, {c.get("body_a"), c.get("body_b")} & cset) for c in pres]
+        segs += [("s", sid, {stations[sid].get("upright_body")} & cset) for sid in csts]
+        by_body = {}
+        for si, sg in enumerate(segs):
+            for bname in sg[2]:
+                by_body.setdefault(bname, []).append(si)
+
+        def seg_resid(sg, X):
+            kind, obj = sg[0], sg[1]
+            if kind == "j":
+                return _joint_residuals(doc, obj, X)
+            if kind == "p":
+                c = obj
                 want = want_all[c["id"]]
                 got = _coordinate(doc, c, X) or []
                 if got and c.get("joint_type") in ("revolute", "cylindrical") and want_all[c["id"]]:
                     # the measured angle lies in (-pi, pi]; a steering wheel turns several times, so compare modulo 2*pi
                     got = [got[0] + 2 * math.pi * round((want_all[c["id"]][0] - got[0]) / (2 * math.pi))] + list(got[1:])
                 # the angular residual is compared in the frame-A rotation vector; the slide in metres
-                r += [(got[k] - want[k]) if k < len(want) else 0.0 for k in range(len(got))]
-            for sid in csts:
-                p = _wheel_centre(doc, stations[sid], X)
-                if p is not None and ref_centre[sid] is not None:
-                    r.append(p[2] - ref_centre[sid][2] - up * travel.get(sid, 0.0))     # bump raises the wheel: +z in ISO, -z in SAE
-            return r
+                return [(got[k] - want[k]) if k < len(want) else 0.0 for k in range(len(got))]
+            p = _wheel_centre(doc, stations[obj], X)
+            if p is not None and ref_centre[obj] is not None:
+                return [p[2] - ref_centre[obj][2] - up * travel.get(obj, 0.0)]     # bump raises the wheel: +z in ISO, -z in SAE
+            return []
 
-        lam, r0 = 1e-6, resid(x)
+        def segvals(X):
+            return [seg_resid(sg, X) for sg in segs]
+
+        def flat(sv):
+            return [v for part in sv for v in part]
+
+        def resid(xv):
+            return flat(segvals(state(xv)))
+
+        lam = 1e-6
+        X0 = state(x)
+        sv0 = segvals(X0)
+        r0 = flat(sv0)
         it = 0
         for it in range(1, max_iter + 1):
             m = len(r0)
@@ -275,12 +298,28 @@ def solve(doc, travel=None, joint_values=None, start=None, max_iter=60, tol=1e-9
             J = [[0.0] * n for _ in range(m)]
             for j in range(n):
                 h = 1e-7
-                xp = x[:]
-                xp[j] += h
-                rp = resid(xp)
+                bname = comp[j // 6]
+                xp = x[6 * (j // 6):6 * (j // 6) + 6]
+                xp[j % 6] += h
+                Xp = dict(X0)
+                Xp[bname] = _transform(xp)
+                svp = list(sv0)
+                for si in by_body.get(bname, ()):
+                    svp[si] = seg_resid(segs[si], Xp)
+                rp = flat(svp)
                 for i in range(m):
                     J[i][j] = (rp[i] - r0[i]) / h
-            JtJ = [[sum(J[k][i] * J[k][j] for k in range(m)) for j in range(n)] for i in range(n)]
+            # J is sparse (a joint touches two bodies): the zero products add nothing to sum(), so only the nonzero
+            # terms are collected, in the same row order
+            nz = [[i for i in range(n) if J[k][i]] for k in range(m)]
+            terms = [[[] for _ in range(n)] for _ in range(n)]
+            for k in range(m):
+                Jk, cols = J[k], nz[k]
+                for i in cols:
+                    ti, v = terms[i], Jk[i]
+                    for j in cols:
+                        ti[j].append(v * Jk[j])
+            JtJ = [[sum(terms[i][j]) for j in range(n)] for i in range(n)]
             Jtr = [sum(J[k][i] * r0[k] for k in range(m)) for i in range(n)]
             for _try in range(12):
                 A = [row[:] for row in JtJ]
@@ -288,9 +327,11 @@ def solve(doc, travel=None, joint_values=None, start=None, max_iter=60, tol=1e-9
                     A[i][i] += lam
                 dx = _solve_linear(A, [-v for v in Jtr])
                 xn = [x[i] + dx[i] for i in range(n)]
-                rn = resid(xn)
+                Xn = state(xn)
+                svn = segvals(Xn)
+                rn = flat(svn)
                 if sum(v * v for v in rn) < sum(v * v for v in r0):
-                    x, r0, lam = xn, rn, max(lam / 5.0, 1e-12)
+                    x, r0, sv0, X0, lam = xn, rn, svn, Xn, max(lam / 5.0, 1e-12)
                     break
                 lam *= 10.0
             else:
@@ -528,6 +569,49 @@ def check_alignment(doc, tol_angle_deg=0.5, tol_length=0.01):
 
 
 # ── command line ──────────────────────────────────────────────────────────────
+def motion_ratios(doc, delta=0.005):
+    """Solved motion ratio of every spring and damper: {element id: (station, MR)}, MR = |element length change| per unit of
+    wheel travel (central difference around the reference pose). An element belongs to the station whose travel moves it;
+    elements that no station moves (anti-roll links, chassis-to-chassis) and stations that do not close are left out."""
+    out = {}
+    for st in doc.get("wheel_stations") or []:
+        sid = st.get("id") if isinstance(st, dict) else None
+        if not sid:
+            continue
+        try:
+            lo, hi = sweep(doc, sid, [-delta, delta])
+        except SolveError:
+            continue
+        if not (lo["converged"] and hi["converged"]):
+            continue
+        for eid, l_hi in hi["element_lengths"].items():
+            mr = abs(l_hi - lo["element_lengths"].get(eid, l_hi)) / (2 * delta)
+            if mr > 1e-3 and eid not in out:
+                out[eid] = (sid, mr)
+    return out
+
+
+def check_motion_ratios(doc, tol=0.05):
+    """Warnings where a spring or damper declares a motion ratio (`x_converted_from_wheel_rate.motion_ratio`, spec 9.3)
+    that differs by more than `tol` (relative, 5 % by default) from the one the solved geometry gives."""
+    declared = {}
+    for c in doc.get("constraints") or []:
+        if not isinstance(c, dict) or c.get("type") not in ("spring", "damper") or c.get("reference") == "wheel":
+            continue
+        mr = (c.get("x_converted_from_wheel_rate") or {}).get("motion_ratio")
+        if isinstance(mr, (int, float)) and mr > 0 and c.get("id"):
+            declared[c["id"]] = float(mr)
+    if not declared:
+        return []
+    solved = motion_ratios(doc)
+    warnings = []
+    for eid, mr in sorted(declared.items()):
+        got = solved.get(eid)
+        if got and abs(got[1] - mr) / mr > tol:
+            warnings.append(f"motion ratio {eid}: declared {mr:.3f}, the geometry of station {got[0]} gives {got[1]:.3f}")
+    return warnings
+
+
 def main(argv):
     import argparse
     ap = argparse.ArgumentParser(description="SVJ loop-closure solver: wheel travel sweeps")
@@ -537,6 +621,7 @@ def main(argv):
     ap.add_argument("--steps", type=int, default=5)
     ap.add_argument("--steer", type=float, help="steering joint coordinate to hold during the sweep")
     ap.add_argument("--check-alignment", action="store_true", help="compare the declared alignment with the geometry")
+    ap.add_argument("--check-motion-ratio", action="store_true", help="compare declared spring/damper motion ratios with the geometry")
     a = ap.parse_args(argv)
     with open(a.file, encoding="utf-8") as f:
         doc = json.load(f)
@@ -545,6 +630,12 @@ def main(argv):
         for w in ws:
             print("  WARN ", w)
         print("alignment matches the geometry" if not ws else f"{len(ws)} alignment difference(s)")
+        return 0
+    if a.check_motion_ratio:
+        ws = check_motion_ratios(doc)
+        for w in ws:
+            print("  WARN ", w)
+        print("motion ratios match the geometry" if not ws else f"{len(ws)} motion ratio difference(s)")
         return 0
     stations = [a.station] if a.station else [s.get("id") for s in doc.get("wheel_stations") or []]
     n = max(2, a.steps)

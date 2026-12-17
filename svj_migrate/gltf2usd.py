@@ -248,6 +248,14 @@ def convert(src, dst, root_name="Root", animate=None):
         stats["textures"] += 1
         return images[key]
 
+    def uv_name(material_index, n):
+        """Primvar name of TEXCOORD_n under a material (spec 22.11): the base colour's set is `st` and swaps places with set 0."""
+        mats = gltf.get("materials") or []
+        m = mats[material_index] if material_index is not None and 0 <= material_index < len(mats) else {}
+        base = ((m.get("pbrMetallicRoughness") or {}).get("baseColorTexture") or {}).get("texCoord", 0)
+        n = base if n == 0 else 0 if n == base else n
+        return f"st{n}" if n else "st"
+
     def texture_network(mat, sh, input_name, tex_index, srgb, normal=False, primvar="st", channel=None, factor=None, keep_alpha=False):
         """A UsdUVTexture (reading the `st` primvar) feeding `input_name` of the surface shader."""
         path = image_file(tex_index, keep_alpha)
@@ -302,7 +310,7 @@ def convert(src, dst, root_name="Root", animate=None):
         mat.CreateSurfaceOutput().ConnectToSource(sh.ConnectableAPI(), "surface")
         bct = (pbr.get("baseColorTexture") or {}).get("index")
         if bct is not None:
-            tx = texture_network(mat, sh, "diffuseColor", bct, True, factor=col, keep_alpha=alpha_mode != "OPAQUE")
+            tx = texture_network(mat, sh, "diffuseColor", bct, True, primvar=uv_name(index, pbr["baseColorTexture"].get("texCoord", 0)), factor=col, keep_alpha=alpha_mode != "OPAQUE")
             if tx and alpha_mode != "OPAQUE":       # the texture's alpha drives the transparency
                 sh.GetInput("opacity").ConnectToSource(tx.CreateOutput("a", Sdf.ValueTypeNames.Float))
         ext = m.get("extensions") or {}
@@ -318,23 +326,21 @@ def convert(src, dst, root_name="Root", animate=None):
             sh.CreateInput("opacityThreshold", Sdf.ValueTypeNames.Float).Set(float(m.get("alphaCutoff", 0.5)))
         nt = (m.get("normalTexture") or {}).get("index")
         if nt is not None:
-            texture_network(mat, sh, "normal", nt, False, normal=True)
+            texture_network(mat, sh, "normal", nt, False, normal=True, primvar=uv_name(index, m["normalTexture"].get("texCoord", 0)))
         mrt = (pbr.get("metallicRoughnessTexture") or {}).get("index")
         if mrt is not None:                         # glTF packs roughness in G and metallic in B, each times its factor
-            tx = texture_network(mat, sh, "roughness", mrt, False, channel="g")
+            tx = texture_network(mat, sh, "roughness", mrt, False, channel="g", primvar=uv_name(index, pbr["metallicRoughnessTexture"].get("texCoord", 0)))
             if tx:
                 tx.CreateInput("scale", Sdf.ValueTypeNames.Float4).Set(
                     Gf.Vec4f(1.0, float(pbr.get("roughnessFactor", 1.0)), float(pbr.get("metallicFactor", 1.0)), 1.0))
                 sh.CreateInput("metallic", Sdf.ValueTypeNames.Float).ConnectToSource(tx.CreateOutput("b", Sdf.ValueTypeNames.Float))
         et = (m.get("emissiveTexture") or {}).get("index")
         if et is not None:
-            texture_network(mat, sh, "emissiveColor", et, True, factor=[*(m.get("emissiveFactor") or [1.0, 1.0, 1.0])[:3], 1.0])
+            texture_network(mat, sh, "emissiveColor", et, True, primvar=uv_name(index, m["emissiveTexture"].get("texCoord", 0)), factor=[*(m.get("emissiveFactor") or [1.0, 1.0, 1.0])[:3], 1.0])
         for slot, info in (("baseColor", pbr.get("baseColorTexture")), ("normal", m.get("normalTexture")),
                            ("metallicRoughness", pbr.get("metallicRoughnessTexture")), ("emissive", m.get("emissiveTexture"))):
             if info and (info.get("extensions") or {}).get("KHR_texture_transform"):
                 notes.append(f"texture '{slot}': KHR_texture_transform is not converted")
-            if info and info.get("texCoord", 0):
-                notes.append(f"texture '{slot}' uses TEXCOORD_{info['texCoord']}; only the first UV set is converted")
         materials[index] = (mat, col)
         return materials[index]
 
@@ -354,13 +360,14 @@ def convert(src, dst, root_name="Root", animate=None):
             ntri = len(idx) // 3
             idx = [int(i) for i in idx[:ntri * 3]]
             nrm = read_accessor(gltf, buffers, attrs["NORMAL"]) if "NORMAL" in attrs else None
-            uv = read_accessor(gltf, buffers, attrs["TEXCOORD_0"]) if "TEXCOORD_0" in attrs else None
+            uvs = {uv_name(prim.get("material"), int(k[9:])): read_accessor(gltf, buffers, attrs[k])
+                   for k in sorted(attrs) if re.fullmatch(r"TEXCOORD_\d+", k)}          # every set (spec 22.11)
             used = sorted(set(idx))
             if len(used) < len(pts):                      # primitives often share one vertex buffer: keep only the vertices this one uses
                 remap = {old: new for new, old in enumerate(used)}
                 pts = [pts[i] for i in used]
                 nrm = [nrm[i] for i in used] if nrm else None
-                uv = [uv[i] for i in used] if uv else None
+                uvs = {name: [uv[i] for i in used] for name, uv in uvs.items()}
                 idx = [remap[i] for i in idx]
             mesh = UsdGeom.Mesh.Define(stage, f"{parent_path}/mesh_{j}")
             mesh.CreatePointsAttr(Vt.Vec3fArray([Gf.Vec3f(*p) for p in pts]))
@@ -373,9 +380,9 @@ def convert(src, dst, root_name="Root", animate=None):
             if nrm:
                 mesh.CreateNormalsAttr(Vt.Vec3fArray([Gf.Vec3f(*n) for n in nrm]))
                 mesh.SetNormalsInterpolation("vertex")
-            if uv:
-                st = UsdGeom.PrimvarsAPI(mesh).CreatePrimvar("st", Sdf.ValueTypeNames.TexCoord2fArray, UsdGeom.Tokens.vertex)
-                st.Set(Vt.Vec2fArray([Gf.Vec2f(u, 1.0 - v) for u, v in uv]))          # glTF's V runs down, USD's up
+            for name, uv in uvs.items():
+                st = UsdGeom.PrimvarsAPI(mesh).CreatePrimvar(name, Sdf.ValueTypeNames.TexCoord2fArray, UsdGeom.Tokens.vertex)
+                st.Set(Vt.Vec2fArray([Gf.Vec2f(u, 1.0 - v) for u, v in uv]))          # glTF's V runs down, USD's up (every set)
             mat, col = material(prim.get("material"))
             UsdShade.MaterialBindingAPI.Apply(mesh.GetPrim()).Bind(mat)
             mesh.CreateDisplayColorAttr(Vt.Vec3fArray([Gf.Vec3f(*col[:3])]))

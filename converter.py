@@ -85,7 +85,7 @@ from ac_parsers import (
     parse_ini, parse_lut,
     parse_engine, parse_drivetrain, parse_suspension_axle, parse_solid_axle,
     parse_damper_tables, parse_bumpstop_tables, parse_inline_lut,
-    parse_brakes, parse_aero, parse_car_extras, _num,
+    parse_brakes, parse_electronics, chargers_from_turbos, parse_aero, parse_car_extras, _num,
     detect_tyre_compounds, parse_tyre_extras, parse_tyre_thermal,
     parse_marked_tyre_sizes, marked_size_for,
     parse_controller_ini, parse_setup_ranges,
@@ -1442,6 +1442,18 @@ def build_svj(ini_files: dict, cm_meta: Optional[dict] = None,
     if dt.get("autoclutch"):
         log.append("✓ Driver aids: autoclutch")
 
+    # ── ABS / traction control (electronics.ini) ─────────────────────────────
+    elec: dict = {}
+    try:
+        _etext = (Path(data_dir) / "electronics.ini").read_text(encoding="utf-8", errors="replace") if data_dir else ""
+        if _etext.strip():
+            elec = parse_electronics(parse_ini(_etext), lambda ref: _resolve_lut(Path(data_dir), ref))
+            log.append("✓ electronics.ini: " + ", ".join(
+                f"{k.upper()}{' (' + str(len(v['levels'])) + ' levels)' if v.get('levels') else ''}"
+                for k, v in elec.items() if k != "raw") or "no ABS or traction control")
+    except Exception as ex:
+        log.append(f"⚠ electronics.ini not read: {ex}")
+
     # ── Brakes (NEW: full parse) ─────────────────────────────────────────────
     br = parse_brakes(b)
     disc_in_f    = _m(br["front"].get("DISC_INERTIA"))
@@ -1896,7 +1908,9 @@ def build_svj(ini_files: dict, cm_meta: Optional[dict] = None,
             "bias_min":   br.get("bias_min"),
             "bias_max":   br.get("bias_max"),
             "handbrake":  br.get("handbrake"),
+            "abs":        elec.get("abs"),
         },
+        "driver_controls": ({"traction_control": elec["tc"]} if elec.get("tc") else None),
         "powertrain": {
             "layout": layout,
             "engine": {
@@ -1910,6 +1924,7 @@ def build_svj(ini_files: dict, cm_meta: Optional[dict] = None,
                 "torque_curve":         eng["torque_curve"],
                 "coast_curve":          eng.get("coast_curve"),
                 "turbos":               eng["turbos"] or None,
+                "aspiration":           chargers_from_turbos(eng["turbos"], bool(eng.get("bov")), eng["max_rpm"]),
                 "bov":                  eng.get("bov"),
                 "_source": {
                     "power_lut":  eng["source_flags"]["power_lut"],
@@ -2017,6 +2032,7 @@ def build_svj(ini_files: dict, cm_meta: Optional[dict] = None,
     if damage_all:       x_ac["damage"]          = damage_all
     if driver_aids:      x_ac["driver_aids"]     = driver_aids
     if electronics:      x_ac["electronics"]     = electronics
+    if elec.get("raw"):  x_ac["electronics_ini"] = elec["raw"]
     if setup_ranges:     x_ac["setup_ranges"]    = setup_ranges
     if x_ac_aero:        x_ac["aero"]            = x_ac_aero
     if eng.get("dynamic_turbo"):
@@ -2278,6 +2294,17 @@ def build_svj(ini_files: dict, cm_meta: Optional[dict] = None,
 
 # ─── Helpers ────────────────────────────────────────────────────────────────
 
+def _driver_camera(ac: dict) -> Optional[dict]:
+    """``cameras[]`` entry (spec 31, v0.117) from the carried ``dash_cam.ini``: AC's driver eye point, already in the
+    SVJ's ISO 8855 axes (the file says so).  AC gives no direction or field of view for it."""
+    nat = (ac.get("native_files") or {}).get("dash_cam.ini") or {}
+    pos = ((nat.get("sections") or {}).get("DASH_CAM") or {}).get("POS")
+    if nat.get("frame") != "ISO_8855" or not (isinstance(pos, list) and len(pos) == 3):
+        return None
+    return {"id": "driver", "name": "Driver", "kind": "driver", "position": [float(v) for v in pos], "default": True,
+            "_note": "AC dash_cam.ini POS: the eye point only; AC gives no direction or field of view"}
+
+
 def to_iso_frame(svj: dict) -> dict:
     """The document (built in SAE J670 axes) in ISO 8855 axes, SVJ 0.120.
 
@@ -2309,6 +2336,9 @@ def to_iso_frame(svj: dict) -> dict:
             for v in node:
                 side_view_ic(v)
     side_view_ic(out)
+    eye = _driver_camera(ac)
+    if eye:
+        out["cameras"] = [eye]
     out["_metadata"]["version"] = "0.120"
     return out
 

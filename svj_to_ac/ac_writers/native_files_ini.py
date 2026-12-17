@@ -13,7 +13,9 @@ from svj_loader import SvjDoc
 
 from . import format_section, join_sections, write_text
 
-FILES = ("lights.ini", "cameras.ini", "damage.ini", "ai.ini")
+FILES = ("lights.ini", "cameras.ini", "dash_cam.ini", "damage.ini", "ai.ini")
+_VECTORS = {"cameras.ini": ("POSITION", "FORWARD", "UP"), "dash_cam.ini": ("POS",)}
+_POINTS = ("POSITION", "POS")
 
 
 def _num(v) -> str:
@@ -34,11 +36,31 @@ def native_files(doc: SvjDoc) -> dict:
     return nf if isinstance(nf, dict) else {}
 
 
+def driver_eye(doc: SvjDoc):
+    """Position, in ISO 8855, of the SVJ's driver camera (the default one first), or None.  The loader has turned the
+    file into SAE J670 axes, ``cameras[]`` included, so the point is flipped back."""
+    cams = [c for c in (getattr(doc, "raw", None) or {}).get("cameras") or []
+            if isinstance(c, dict) and c.get("kind") == "driver"
+            and isinstance(c.get("position"), list) and len(c["position"]) == 3]
+    cams.sort(key=lambda c: not c.get("default"))
+    if not cams:
+        return None
+    x, y, z = (float(v) for v in cams[0]["position"])
+    return [x, -y + 0.0, -z + 0.0]
+
+
 def write(doc: SvjDoc, out_dir: Path) -> list[Path]:
     """The files present in the SVJ, nothing when it carries none."""
     cg = doc.chassis.center_of_gravity
     out: list[Path] = []
-    for name, entry in native_files(doc).items():
+    files = dict(native_files(doc))
+    eye = driver_eye(doc)
+    if eye is not None:                                  # the SVJ's driver camera wins over the carried file
+        old = files.get("dash_cam.ini") or {}
+        sec = dict((old.get("sections") or {}).get("DASH_CAM") or {})
+        sec["POS"] = eye
+        files["dash_cam.ini"] = {"sections": {"DASH_CAM": sec}, "frame": "ISO_8855"}
+    for name, entry in files.items():
         if name not in FILES or not isinstance(entry, dict) or not entry.get("sections"):
             continue
         convert = entry.get("frame") == "ISO_8855" and cg and len(cg) == 3
@@ -46,8 +68,8 @@ def write(doc: SvjDoc, out_dir: Path) -> list[Path]:
         for sec, kv in entry["sections"].items():
             items = {}
             for k, v in kv.items():
-                if convert and name == "cameras.ini" and k in ("POSITION", "FORWARD", "UP") and isinstance(v, list) and len(v) == 3:
-                    v = ", ".join(_num(c) for c in iso_to_kn5(v, cg, point=(k == "POSITION")))
+                if convert and k in _VECTORS.get(name, ()) and isinstance(v, list) and len(v) == 3:
+                    v = ", ".join(_num(c) for c in iso_to_kn5(v, cg, point=(k in _POINTS)))
                 elif isinstance(v, list):
                     v = ", ".join(_num(c) for c in v)
                 items[k] = v

@@ -1,5 +1,5 @@
-# Vendored from RFloEng/SVJ-standard-vehicle-json, tools/suspension_view.py (commit 5561ab6, Apache-2.0).
-# Only the import lines were changed.
+# Vendored from RFloEng/SVJ-standard-vehicle-json, svj-py/svj/suspension_view.py (commit fa153f7, Apache-2.0).
+# Only the import lines and the wheel hinge axis (frame-dependent, see LOCAL CHANGE) were changed.
 """
 SVJ Derived Suspension View (v0.99.8)
 =====================================
@@ -85,6 +85,12 @@ def _inertia_obj(v):
     return copy.deepcopy(v) if isinstance(v, dict) or (isinstance(v, list) and len(v) == 3) else None
 
 
+# LOCAL CHANGE: the wheel hinge axis follows the document frame (+Y in ISO 8855, -Y in SAE J670: +Z to the vehicle left).
+def _wheel_axis(doc):
+    from .frame import frame_of, ISO
+    return [0.0, 1.0, 0.0] if frame_of(doc) == ISO else [0.0, -1.0, 0.0]
+
+
 def expand_suspension(doc):
     """Return {'mass_bodies', 'constraints', 'notes'} for every wheel station of `doc`.
 
@@ -143,7 +149,7 @@ def expand_suspension(doc):
             inertia = {"Ixx": spin / 2, "Iyy": spin, "Izz": spin / 2, "Ixy": 0.0, "Ixz": 0.0, "Iyz": 0.0} if isinstance(spin, (int, float)) else None
             add_body({"id": wid, "name": f"Wheel {st}", "category": "structural", "mass": wh.get("mass", 0.0), "position": wc,
                       **({"inertia": inertia} if inertia else {}), "x_derived": True})
-            add_joint(f"hinge_{wid}", "revolute", carrier_id, wid, wc, [0.0, -1.0, 0.0])   # +Z to the vehicle left (SAE -Y): positive = forward rolling (spec 24.4)
+            add_joint(f"hinge_{wid}", "revolute", carrier_id, wid, wc, _wheel_axis(doc))
             if inertia:
                 notes.append(f"{st}: the wheel tensor is a disc approximation of its spin inertia (Iyy = rotational_inertia, Ixx = Izz = half)")
 

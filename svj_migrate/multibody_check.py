@@ -1,4 +1,4 @@
-# Vendored from RFloEng/SVJ-standard-vehicle-json, tools/multibody_check.py (commit 5561ab6, Apache-2.0).
+# Vendored from RFloEng/SVJ-standard-vehicle-json, svj-py/svj/multibody.py (commit fa153f7, Apache-2.0).
 # Only the import lines were changed.
 """
 SVJ Multibody Topology Checker (v0.96 fields, suspension geometry rules v0.99.4)

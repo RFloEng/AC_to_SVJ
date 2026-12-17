@@ -1,5 +1,5 @@
-# Vendored from RFloEng/SVJ-standard-vehicle-json, tools/convert_frame.py (commit 4cb783c, Apache-2.0).
-# Only the tyre-model import was changed.
+# Vendored from RFloEng/SVJ-standard-vehicle-json, svj-py/svj/frame.py (commit fa153f7, Apache-2.0).
+# Only the import lines were changed.
 #!/usr/bin/env python3
 """
 SVJ axis-frame conversion: SAE J670 (X forward, Y right, Z down) <-> ISO 8855 (X forward, Y left, Z up).

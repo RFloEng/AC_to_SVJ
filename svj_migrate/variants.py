@@ -1,4 +1,4 @@
-# Vendored from RFloEng/SVJ-standard-vehicle-json, tools/variant_check.py (commit a286bbd, Apache-2.0).
+# Vendored from RFloEng/SVJ-standard-vehicle-json, svj-py/svj/variants.py (commit fa153f7, Apache-2.0).
 # Only the import lines were changed.
 #!/usr/bin/env python3
 """
@@ -31,7 +31,7 @@ import copy
 import json
 import sys
 
-from svj_migrate import setup_check as sc
+from . import setup_check as sc
 
 _KINDS = ("remove", "replace", "set")
 

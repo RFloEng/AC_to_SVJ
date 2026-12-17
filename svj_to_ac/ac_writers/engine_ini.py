@@ -147,7 +147,50 @@ def _render_from_svj(
     if fc is not None:
         sections.append(format_section("FUEL_CONSUMPTION", {"K": fc}))
 
+    sections.extend(_turbo_sections(engine))
     return join_sections(sections), luts
+
+
+PHYSICS_STEP = 1.0 / 333.0       # AC runs its physics at 333 Hz; LAG_UP / LAG_DN are per-step filter factors (assumed)
+
+
+def time_constant_to_lag(tau):
+    """Per-step factor ``exp(-dt / tau)`` of a first-order time constant, None without one."""
+    import math
+    return math.exp(-PHYSICS_STEP / tau) if isinstance(tau, (int, float)) and tau > 0 else None
+
+
+def _turbo_sections(engine: dict) -> list[str]:
+    """``[TURBO_n]`` and ``[BOV]``: the AC values the SVJ carried (``engine.turbos``), or, for a car that comes from
+    elsewhere, ``aspiration.chargers[].boost`` (v0.116): bar from Pa, lag factors from the time constants."""
+    out: list[str] = []
+    turbos = [t for t in (engine.get("turbos") or []) if isinstance(t, dict)]
+    chargers = [c for c in ((engine.get("aspiration") or {}).get("chargers") or [])
+                if isinstance(c, dict) and c.get("kind", "turbo") == "turbo"]
+    if turbos:
+        rows = [(t.get("max_boost"), t.get("wastegate"), t.get("lag_up"), t.get("lag_down"), t.get("reference_rpm"),
+                 t.get("gamma"), t.get("display_max_boost"), t.get("cockpit_adjustable")) for t in turbos]
+    else:
+        rows = []
+        for c in chargers:
+            b = c.get("boost") or {}
+            mp = b.get("max_pressure")
+            if mp is None:
+                continue
+            wg = b.get("wastegate_pressure")
+            rpm = (b.get("active_rpm") or [None, None])[1] or _to_rpm(engine.get("max_rpm"), default=7000.0)
+            rows.append((mp / 1e5, (wg if wg is not None else mp) / 1e5, time_constant_to_lag(b.get("spool_time_up")),
+                         time_constant_to_lag(b.get("spool_time_down")), rpm, 1.0, mp / 1e5, False))
+    for n, (mb, wg, up, dn, rpm, gamma, disp, adj) in enumerate(rows):
+        out.append(format_section(f"TURBO_{n}", {
+            "LAG_DN": dn, "LAG_UP": up, "MAX_BOOST": mb, "WASTEGATE": wg if wg is not None else mb,
+            "DISPLAY_MAX_BOOST": disp if disp is not None else mb, "REFERENCE_RPM": rpm, "GAMMA": gamma,
+            "COCKPIT_ADJUSTABLE": 1 if adj else 0}))
+    bov = engine.get("bov")
+    if rows and isinstance(bov, dict) and bov:
+        out.append(format_section("BOV", {"PRESSURE_THRESHOLD": bov.get("pressure_threshold"),
+                                          "CLOSING_TIME": bov.get("closing_time")}))
+    return out
 
 
 def _to_rpm(value: Any, default: float) -> float:

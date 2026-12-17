@@ -1,6 +1,6 @@
 """AC data files with no SVJ home, carried in ``x_assettocorsa.native_files`` so an AC -> SVJ -> AC car keeps them.
 
-``lights.ini`` (light nodes, colours, the light animation file), ``cameras.ini`` (the in-car cameras), ``damage.ini``
+``lights.ini`` (light nodes, colours, the light animation file), ``cameras.ini`` (the in-car cameras), ``dash_cam.ini`` (the driver's eye point, also made an SVJ ``cameras[]`` entry), ``damage.ini``
 (which nodes shake or deform, and from what speed) and ``ai.ini`` (the AI driver's gears, pedals, steering and
 look-ahead) describe how the *game* treats the car; the standard has no field for any of them (it has no camera,
 light, damage or AI-driver section).  They are copied as parsed sections, keys and values as strings.
@@ -19,8 +19,9 @@ from typing import Optional
 
 from ac_parsers import parse_ini
 
-FILES = ("lights.ini", "cameras.ini", "damage.ini", "ai.ini")
-_VEC_KEYS = {"cameras.ini": {"POSITION", "FORWARD", "UP"}}
+FILES = ("lights.ini", "cameras.ini", "dash_cam.ini", "damage.ini", "ai.ini")
+_VEC_KEYS = {"cameras.ini": {"POSITION", "FORWARD", "UP"}, "dash_cam.ini": {"POS"}}
+_POINT_KEYS = {"POSITION", "POS"}
 _ISO = "ISO_8855"
 
 
@@ -64,7 +65,7 @@ def collect(data_dir, translation=None, pitch_deg: float = 0.0) -> dict:
                 for k in keys & set(kv):
                     v = _vec(kv[k])
                     if v is not None and ok:
-                        kv[k] = kn5_to_iso(v, translation, point=(k == "POSITION"))
+                        kv[k] = kn5_to_iso(v, translation, point=(k in _POINT_KEYS))
             entry["frame"] = _ISO if ok else "kn5_model"
         out[name] = entry
     return out

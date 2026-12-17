@@ -9,7 +9,7 @@ algorithms, standards, and libraries the code relies on, and the projects whose
 
 ### RFloEng/SVJ-standard-vehicle-json
 
-<https://github.com/RFloEng/SVJ-standard-vehicle-json> (`tools/`, commit 5561ab6,
+<https://github.com/RFloEng/SVJ-standard-vehicle-json> (`tools/`, commit fa153f7,
 Apache License 2.0, the same project whose standard this converter writes)
 
 `svj_migrate/` also holds `gltf2usd.py` and `mesh_check.py` (commit 72be86a; the converter of GLB files to
