@@ -283,7 +283,7 @@ part of the Pacejka model the SVJ carries.
 
 ## Coordinate system
 
-AC uses `(X-right, Y-up, Z-forward)`. The converter writes SVJ 0.109 files in **ISO 8855**
+AC uses `(X-right, Y-up, Z-forward)`. The converter writes SVJ 0.120 files in **ISO 8855**
 (`X` forward, `Y` left, `Z` up, `_metadata.physics_frame: "ISO_8855"`): the model is built in SAE J670
 `(X-forward, Y-right, Z-down)`, `svj = (ac.z, ac.x, -ac.y)`, and converted at the end with the
 standard's rule (`[x, -y, -z]`, quaternions left-multiplied by `(1, 0, 0, 0)`, `Ixy`/`Ixz` negated).

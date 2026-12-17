@@ -65,7 +65,8 @@ def _render_from_svj(doc: SvjDoc) -> str:
         total = kept
 
     hb = brakes.raw.get("handbrake") or {}
-    handbrake = hb.get("max_torque") if isinstance(hb, dict) else None
+    handbrake = (hb.get("torque") if hb.get("torque") is not None else hb.get("max_torque")) \
+        if isinstance(hb, dict) else None             # "max_torque": files before v0.115
     if handbrake is None:
         handbrake = ext.get("handbrake_torque", 0)
 

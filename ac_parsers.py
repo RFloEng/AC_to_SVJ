@@ -653,6 +653,15 @@ def parse_solid_axle(ini: dict) -> dict:
 
 # ─── brakes.ini additions ─────────────────────────────────────────────────────
 
+def _handbrake(torque: Optional[float]) -> Optional[dict]:
+    """SVJ ``brakes.handbrake`` (spec 12.7, v0.115): the torque of each braked wheel, and the axle.
+    AC brakes the rear wheels; that its value is per wheel is an assumption, as for ``MAX_TORQUE``."""
+    if not torque or torque <= 0:
+        return None
+    return {"torque": torque, "axle": "rear",
+            "_note": "AC HANDBRAKE_TORQUE, taken as the torque of each rear wheel (not checked in the game)"}
+
+
 def parse_brakes(ini: dict) -> dict:
     """AC writes one ``[DATA]`` section: ``MAX_TORQUE``, ``FRONT_SHARE`` (front fraction),
     ``HANDBRAKE_TORQUE``, ``COCKPIT_ADJUSTABLE``, ``ADJUST_STEP`` (percent).  The wheel torque
@@ -668,11 +677,7 @@ def parse_brakes(ini: dict) -> dict:
     bias = _f(_first_set(b.get("BIAS"), f.get("BIAS")), 0.6)
     adj = _b(b.get("COCKPIT_ADJUSTABLE"))
     step = _m(b.get("BIAS_STEP"))
-    handbrake = {
-        "max_torque": _m(hb.get("MAX_TORQUE")),
-        "ratio":      _m(hb.get("RATIO")),
-        "curve":      hb.get("CURVE"),
-    } if hb else None
+    handbrake = _handbrake(_m(hb.get("MAX_TORQUE"))) if hb else None
     raw = {key: _m(data.get(name)) for key, name in (
         ("max_torque", "MAX_TORQUE"), ("front_share", "FRONT_SHARE"),
         ("handbrake_torque", "HANDBRAKE_TORQUE"), ("cockpit_adjustable", "COCKPIT_ADJUSTABLE"),
@@ -687,8 +692,7 @@ def parse_brakes(ini: dict) -> dict:
     if "adjust_step" in raw:
         step = round(raw["adjust_step"] / 100.0, 6)
     if "handbrake_torque" in raw:
-        handbrake = ({"max_torque": raw["handbrake_torque"]}
-                     if raw["handbrake_torque"] > 0 else None)
+        handbrake = _handbrake(raw["handbrake_torque"])
     return {
         "front":          front,
         "rear":           rear,

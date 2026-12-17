@@ -2268,7 +2268,7 @@ def build_svj(ini_files: dict, cm_meta: Optional[dict] = None,
         frame = "SAE_J670"
     if frame == "ISO_8855":
         svj = to_iso_frame(svj)
-        log.append("✓ Axes: ISO 8855 (X forward, Y left, Z up), SVJ 0.109")
+        log.append("✓ Axes: ISO 8855 (X forward, Y left, Z up), SVJ 0.120")
     elif frame != "SAE_J670":
         raise ValueError(f"frame must be ISO_8855 or SAE_J670, not {frame!r}")
 
@@ -2279,7 +2279,7 @@ def build_svj(ini_files: dict, cm_meta: Optional[dict] = None,
 # ─── Helpers ────────────────────────────────────────────────────────────────
 
 def to_iso_frame(svj: dict) -> dict:
-    """The document (built in SAE J670 axes) in ISO 8855 axes, SVJ 0.109.
+    """The document (built in SAE J670 axes) in ISO 8855 axes, SVJ 0.120.
 
     The standard's own lossless converter does the SVJ fields (``svj_migrate.frame``).  What is
     ours is flipped here: the vehicle-frame vectors of ``x_assettocorsa`` and the side-view
@@ -2309,7 +2309,7 @@ def to_iso_frame(svj: dict) -> dict:
             for v in node:
                 side_view_ic(v)
     side_view_ic(out)
-    out["_metadata"]["version"] = "0.109"
+    out["_metadata"]["version"] = "0.120"
     return out
 
 

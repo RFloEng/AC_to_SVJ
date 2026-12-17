@@ -4,6 +4,14 @@ All notable changes are documented here.
 
 ## [Unreleased]
 
+### SVJ 0.120
+
+- Output is now declared SVJ **0.120** and passes the standard's schema and `tools/validate.py` (checked on two real cars; before, `brakes.handbrake` failed it:
+  v0.115 wants `torque` per wheel and `axle`, the converter wrote `max_torque`). The hand brake is `{torque, axle: "rear"}`; AC's `HANDBRAKE_TORQUE` is taken as
+  the torque of each rear wheel (not checked in the game). `svj_to_ac` reads both forms, and `SUPPORTED_VERSION` is 0.120: the fields of 0.113 to 0.120 that it
+  does not use (cameras, scripts, ABS/TC levels, boost, clutch capacity, differential speed curve, tyre class) are ignored, with a note in the log.
+- `svj_migrate/svj.schema.json` is the standard's schema (Apache-2.0); `test_schema_conformance.py` validates the converter's output against it.
+
 ### Solid axles and trailing arms
 
 - `TYPE=AXLE`: the rods of `[AXLE]` are now read (they were not: the SVJ got links made from the unused `WBCAR_*` keys) and written back.

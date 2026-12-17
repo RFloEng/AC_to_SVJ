@@ -514,7 +514,7 @@ def test_converter_can_write_usd_meshes():
         assert usd.is_file() and not list((out / "meshes").glob("*.glb")), log
         entry = svj["assets"]["meshes"][0]
         assert entry["uri"] == "meshes/synthcar.usdz" and entry["format"] == "usd"
-        assert svj["_metadata"]["version"] == "0.109" and svj["_metadata"]["physics_frame"] == "ISO_8855"
+        assert svj["_metadata"]["version"] == "0.120" and svj["_metadata"]["physics_frame"] == "ISO_8855"
         assert svj["_metadata"]["coordinate_system"]["up"] == "Y"
         stage = Usd.Stage.Open(str(usd))
         named = {p.GetAttribute("svj:node").Get() for p in stage.Traverse()
@@ -547,7 +547,7 @@ def test_converter_emits_v0992_bindings():
         glb = out / "meshes" / "synthcar.glb"
         assert glb.is_file(), log
         names = {n.name for n in pygltflib.GLTF2().load(str(glb)).nodes}
-    assert svj["_metadata"]["version"] == "0.109"
+    assert svj["_metadata"]["version"] == "0.120"
     assert svj["vehicle_info"]["drive_type"] in ("FWD", "RWD", "AWD", "4WD")
     assert "suspension" not in svj                       # unified model (spec 25)
     st = {w["id"]: w for w in svj["wheel_stations"]}

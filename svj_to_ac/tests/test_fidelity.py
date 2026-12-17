@@ -143,7 +143,7 @@ def test_the_changed_sections_pass_the_schema(trip) -> None:
 
 def test_brakes_data_section(trip) -> None:
     svj, out = trip
-    assert svj["brakes"]["bias"] == 0.6 and svj["brakes"]["handbrake"]["max_torque"] == 2800
+    assert svj["brakes"]["bias"] == 0.6 and svj["brakes"]["handbrake"]["torque"] == 2800
     assert svj["brakes"]["bias_step"] == pytest.approx(0.005)
     data = _ini(out, "brakes.ini")["DATA"]
     assert [float(data[k]) for k in ("MAX_TORQUE", "FRONT_SHARE", "HANDBRAKE_TORQUE", "COCKPIT_ADJUSTABLE",

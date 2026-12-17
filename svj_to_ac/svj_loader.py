@@ -47,7 +47,7 @@ FILLED_SECTIONS: tuple[tuple[str, dict, str], ...] = (
     ("brakes", {}, "no brakes: generic brakes"),
 )
 OPTIONAL_SECTIONS: tuple[str, ...] = ("_metadata", "aerodynamics", "x_assettocorsa")
-SUPPORTED_VERSION = "0.112"   # newest SVJ spec this loader knows; older files (0.95 ..) load too
+SUPPORTED_VERSION = "0.120"   # newest SVJ spec this loader knows; older files (0.95 ..) load too
 EXPECTED_COORDS = "SAE_J670"
 EXPECTED_UNITS = "SI"
 CORNERS: tuple[str, ...] = ("FL", "FR", "RL", "RR")
