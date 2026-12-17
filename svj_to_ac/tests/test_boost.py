@@ -44,3 +44,9 @@ def test_turbo_sections_keep_the_ac_values_or_convert() -> None:
     secs = P.parse_ini("\n".join(W._turbo_sections(other)))
     assert float(secs["TURBO_0"]["MAX_BOOST"]) == pytest.approx(1.2) and float(secs["TURBO_0"]["LAG_UP"]) == pytest.approx(0.99, abs=1e-3)
     assert "BOV" not in secs and W._turbo_sections({"max_rpm": 7000}) == []
+
+
+def test_a_wastegate_above_max_boost_is_clamped_in_the_svj() -> None:
+    b = P.chargers_from_turbos([{**TURBO, "max_boost": 1.0, "wastegate": 1.5}], False)["chargers"][0]["boost"]
+    assert b["wastegate_pressure"] == pytest.approx(1.0e5)
+    assert float(P.parse_ini("\n".join(W._turbo_sections({"turbos": [{**TURBO, "max_boost": 1.0, "wastegate": 1.5}]})))["TURBO_0"]["WASTEGATE"]) == 1.5

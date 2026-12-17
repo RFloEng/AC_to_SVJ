@@ -278,10 +278,27 @@ def load(path: str | Path, variant: str | None = None) -> SvjDoc:
             data[name] = copy.deepcopy(empty)
             notes.append(note)
 
+    notes.extend(_ignored_scripts(data))
     doc = _build_doc(data, source_path=p)
     doc.notes.extend(notes)
     doc.notes.extend(_plausibility(data))
     return doc
+
+
+def _ignored_scripts(data: dict) -> list[str]:
+    """Lua scripts (SVJ 0.119, spec 32) that Assetto Corsa cannot run.  The converter uses the declarative values the
+    file keeps beside them (the ``fallback`` of a controller, the Magic Formula of a tyre set) and says so."""
+    out: list[str] = []
+    for c in data.get("controllers") or []:
+        if isinstance(c, dict) and c.get("script"):
+            fb = c.get("fallback")
+            out.append(f"controller {c.get('id', '?')!r} ({c.get('kind', '?')}): its Lua script is not run by Assetto Corsa; "
+                       + (f"the declarative aid {fb!r} is used" if fb else "only the declarative values of the file are used"))
+    sets = (data.get("tires") or {}).get("sets") if isinstance(data.get("tires"), dict) else None
+    for name, ts in (sets or {}).items():
+        if isinstance(ts, dict) and ts.get("script"):
+            out.append(f"tyre set {name!r}: its Lua tyre model is not run by Assetto Corsa; the Magic Formula of the set is used")
+    return out
 
 
 def _tire_sets(tires: Any) -> tuple[Any, str]:

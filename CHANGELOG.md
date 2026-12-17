@@ -24,6 +24,11 @@ All notable changes are documented here.
   cars (identical SVJ) and by the suite.
 - **UV portability profile** (spec 22.11) in `gltf2usd.py`: every UV set is converted (`st`, `st1`, ...), the base colour's set is `st`, each texture reads the set
   it declares, and V is flipped on every set. Our URI confinement, texture handling and the omitted occlusion map are kept.
+- **Lua scripts** (0.119): AC cannot run them, so `controllers[]` and a tyre set's `script` are named in the conversion notes and the declarative values (the
+  `fallback`, the Magic Formula) are used. AC -> SVJ writes no script. `test_scripts.py`.
+- **Batch check against the standard's `validate.py`** (44 real cars, every 45th of the install): all valid. It found two things, both fixed: a bump stop whose gap is
+  longer than its spring gave a negative `free_length` (local change in `migrate_suspension.py`), and a turbo wastegate above `MAX_BOOST` (clamped in the SVJ; the AC value stays
+  in `engine.turbos`). The only warning left is a torque curve that goes past `max_rpm`, which the cars' own `power.lut` do.
 - **Driver camera** (0.117): `dash_cam.ini` (the eye point) is carried like the other game files and becomes `cameras[]` (`kind: "driver"`); an edited position is
   written back. AC's other cameras (`cameras.ini`) stay in `x_assettocorsa.native_files`. Needs the KN5 (the placement), as the other game files do.
 

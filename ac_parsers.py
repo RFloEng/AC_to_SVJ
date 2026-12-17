@@ -690,8 +690,8 @@ def chargers_from_turbos(turbos: list, has_bov: bool, max_rpm: Optional[float] =
             boost["spool_time_up"] = round(up, 4)
         if dn:
             boost["spool_time_down"] = round(dn, 4)
-        if t.get("wastegate") is not None and t["wastegate"] >= 0:
-            boost["wastegate_pressure"] = t["wastegate"] * 1e5
+        if t.get("wastegate") is not None and t["wastegate"] >= 0 and t.get("max_boost"):
+            boost["wastegate_pressure"] = min(t["wastegate"], t["max_boost"]) * 1e5   # AC lets it sit above MAX_BOOST, which caps the boost anyway
         if t.get("reference_rpm"):
             boost["active_rpm"] = [0.0, float(max_rpm or t["reference_rpm"])]
         c = {"id": t.get("id", "turbo"), "kind": "turbo", "blow_off": bool(has_bov)}

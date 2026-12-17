@@ -1,5 +1,5 @@
 # Vendored from RFloEng/SVJ-standard-vehicle-json, svj-py/svj/migrate_suspension.py (commit fa153f7, Apache-2.0).
-# Only the import lines and the wheel hinge axis (frame-dependent, see LOCAL CHANGE) were changed.
+# Only the import lines and two LOCAL CHANGEs (the wheel hinge axis follows the frame; a stop gap longer than its spring) were made.
 """
 SVJ Suspension Migration (to v0.100)
 ====================================
@@ -480,6 +480,10 @@ def migrate(doc):
             else:
                 notes_here.append(f"{key}: neither rate nor rate_curve; skipped")
                 continue
+            # LOCAL CHANGE: a gap larger than the spring's length gave a negative free length (the schema wants > 0): the top
+            # frame goes further up so that the stop still engages after `gap` of travel.
+            if sign * gap >= free - 0.01:
+                free = sign * gap + 0.05
             top = [wc_pt[0], wc_pt[1], wc_pt[2] - free]
             c = {"id": f"{key}_{sfx}", "type": "spring", "spring_type": bs.get("type", "rubber"), "reference": "wheel", "body_a": "chassis",
                  "frame_a": frame(top), "body_b": carrier, "frame_b": frame(wc_pt),
