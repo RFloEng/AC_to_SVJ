@@ -80,7 +80,14 @@ published by:
 The formulas themselves are scientific facts and not copyrightable. The
 implementation here is original.
 
-### 2. SAE J670 coordinate convention
+### 2. The "AC tyre model" of `tire_lab.py` is an approximation of our own
+
+`tire_lab.py` contains no code, tables or binaries from Assetto Corsa or Kunos. Its "AC forward model" is a simplified model
+written for this project from the meaning of the `tyres.ini` parameters (load sensitivity `DY0` / `DY1` / `LS_EXPY`, stiffness
+`FLEX`, camber gain, ...) and a brush-style curve shape of our own. It has not been checked against the game, so the Pacejka
+coefficients fitted to it are approximate. Do not add code or data taken from the game's executables or files to it.
+
+### 3. SAE J670 coordinate convention
 
 The vehicle-frame axis choice (X-forward, Y-right, Z-down) follows
 SAE J670 — *Vehicle Dynamics Terminology*. This is a public engineering

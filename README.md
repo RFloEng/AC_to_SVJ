@@ -93,7 +93,7 @@ AC's tyre parameters approximately. This tab does something better with your own
 1. **Mark your cars.** Point it at `content/cars` (or press *Find it*: it looks in every Steam
    library). The folder is remembered and shared with the batch tab. *Scan tyres* describes
    every tyre section of every car by what it does (peak grip, cornering stiffness, load and
-   camber sensitivity, how it falls off past the peak) using AC's own tyre model; the first scan
+   camber sensitivity, how it falls off past the peak) using the approximate AC tyre model of `tire_lab.py` (our own, not checked against the game); the first scan
    takes about two minutes for 2,000 cars, later ones only read what changed.
 2. **Pick the tyre to match:** a tyre set of an SVJ file (its Pacejka block, or the AC
    parameters it came from), or a tyre of another car.

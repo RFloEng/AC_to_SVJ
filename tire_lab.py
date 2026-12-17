@@ -26,6 +26,10 @@ MF62 extends MF52 with:
   Combined  — rBx/rBy/rCx/rCy typical defaults (not fitted from AC data)
 
 The bench is intentionally self-contained; no dependency on Gradio.
+
+Provenance: the "AC forward model" below is NOT Kunos' tyre model and has not been checked against the game.  It is a
+simplified model of our own, written from the meaning of the tyres.ini parameters, with a brush-style curve shape.  No
+code or data of Assetto Corsa is used here (see THIRD_PARTY_NOTICES.md).  The fitted Pacejka sets are approximate.
 """
 
 from __future__ import annotations
