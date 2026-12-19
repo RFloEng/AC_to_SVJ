@@ -1198,50 +1198,50 @@ def fit_tyre_axle_section(
     return mf52, mf62, result
 
 
-def _glbs_to_usd(exported: dict, entries: list, svj: dict, log: list,
-                 animate: Optional[set] = None, keep_glb: bool = False) -> dict:
-    """Turn the exported GLBs into USDZ packages (SVJ 0.105, spec 22.10).
+def _export_usd_meshes(car_path: Path, out_dir: Path, entries: list, log: list, common: dict,
+                       include_damage_textures: bool, keep_glb: bool, reports: dict) -> dict:
+    """The car's meshes as USDZ packages (SVJ 0.105, spec 22.10), written straight from the KN5.
 
-    The shapes, the node hierarchy (`SVJ::category::id` nodes as prims with `svj:node`) and the
-    appearance (colours and textures) go across. The movement of the nodes in `animate` (the doors,
-    wipers, ... the SVJ has a joint and a pose for) goes across as time samples, one window of the
-    timeline per animation; the suspension's travel does not (the SVJ has no joint for those
-    nodes: it is the suspension model's, and rule 8 of 22.10 forbids kinematics the JSON lacks).
-    With `keep_glb` the GLB stays beside the USD as its `preview` (SVJ 0.106) for viewers that
-    read glTF only; otherwise it is deleted. Without the optional `usd-core`, or if a file cannot be
-    converted, the GLB is kept and its manifest entry says so. Returns {lod: path of the main file}.
-    """
+    The GLB is a separate conversion with losses of its own, so the USD is NOT made from it:
+    every LOD is read from the KN5 again (tangents, original UVs, the materials' own parameters,
+    the detail maps and every skin as a variant all have a place in the USD).  With `keep_glb`
+    the GLB export runs too and stays beside the USD as its `preview` (SVJ 0.106) for viewers
+    that read glTF only.  Without the optional `usd-core`, or if the USD of a LOD cannot be
+    written, that LOD is exported as a GLB and its manifest entry says so.
+    Returns {lod: path of the main file}."""
+    from kn5_reader import kn5_all_lods_to_glbs
+
+    def entry_of(name: str):
+        return next((e for e in entries if e["uri"].endswith(name)), None)
+
     out: dict = {}
-    done = animated = 0
     try:
-        from svj_migrate import gltf2usd
-    except Exception:                                        # noqa: BLE001
-        gltf2usd = None
-    for lbl, glb in exported.items():
+        from kn5_usd import kn5_all_lods_to_usds
+        out = kn5_all_lods_to_usds(car_path, out_dir, include_damage_textures=include_damage_textures,
+                                   reports=reports, **common)
+    except Exception as e:                                   # noqa: BLE001
+        log.append(f"⚠ USD export failed, the GLB is exported instead: {e}")
+    glbs: dict = {}
+    if keep_glb or not out:
+        glb_reports: dict = {}
+        glbs = kn5_all_lods_to_glbs(car_path, out_dir, include_damage_textures=include_damage_textures,
+                                    reports=glb_reports if out else reports, **common)
+    for lbl, glb in glbs.items():
         usd = Path(glb).with_suffix(".usdz")
-        entry = next((e for e in entries if e["uri"].endswith(usd.name)), None)
-        try:
-            if gltf2usd is None:
-                raise ImportError("the usd-core library is missing (pip install usd-core)")
-            res = gltf2usd.convert(str(glb), str(usd), "Car", animate=animate)
-            animated += res.get("animated", 0)
-            if keep_glb:
-                if entry is not None:
-                    entry["preview"] = entry["uri"][:-len(".usdz")] + ".glb"
-            else:
-                Path(glb).unlink()
-            out[lbl] = usd
-            done += 1
-        except Exception as e:                               # noqa: BLE001
-            log.append(f"⚠ USD export of LOD {lbl} failed, the GLB is kept: {e}")
+        entry = entry_of(usd.name)
+        if lbl in out:
+            if entry is not None:
+                entry["preview"] = entry["uri"][:-len(".usdz")] + ".glb"
+        else:
             out[lbl] = Path(glb)
             if entry is not None:
                 entry["uri"] = entry["uri"][:-len(".usdz")] + ".glb"
                 entry.pop("format", None)
-    if done:
-        log.append(f"ℹ USD meshes carry shapes, node names and appearance (the default skin)"
-                   + (f" and the movement of {animated} node(s) the SVJ has joints for" if animated else "")
-                   + "; the suspension's travel and the other skins are not carried")
+    if out and any(p.suffix == ".usdz" for p in out.values()):
+        log.append("ℹ USD meshes are written from the KN5, not from the GLB: shapes, tangents, original UVs, "
+                   "node names, the materials' own parameters, every skin as a variant"
+                   + (" and the movement of the nodes the SVJ has joints for" if common.get("include_animations") else "")
+                   + "; the suspension's travel is not carried")
     return out
 
 
@@ -2221,20 +2221,23 @@ def build_svj(ini_files: dict, cm_meta: Optional[dict] = None,
                         _reports: dict = {}
                         _glb_dir = (glb_output_dir / meshes_subdir
                                     if meshes_subdir else glb_output_dir)
-                        exported = kn5_all_lods_to_glbs(
-                            car_path, _glb_dir, include_skins=include_skins,
+                        _common = dict(
+                            include_skins=include_skins,
                             node_names=node_rename, kn5_override=kn5_override,
-                            placement=_placement, reports=_reports,
-                            include_damage_textures=include_damage_textures,
+                            placement=_placement,
                             highest_lod_only=highest_lod_only,
                             include_animations=include_animations,
                             animation_nodes=_movable_ac if include_animations else None)
                         if _usd:
-                            exported = _glbs_to_usd(exported, mesh_entries, svj, log,
-                                                    animate=_movable_nodes if include_animations else None,
-                                                    keep_glb=mesh_format == "usd+glb")
+                            exported = _export_usd_meshes(
+                                car_path, _glb_dir, mesh_entries, log, _common,
+                                include_damage_textures, mesh_format == "usd+glb", _reports)
+                        else:
+                            exported = kn5_all_lods_to_glbs(
+                                car_path, _glb_dir, reports=_reports,
+                                include_damage_textures=include_damage_textures, **_common)
                         for lbl, out_p in exported.items():
-                            log.append(f"✓ {'USD' if _usd else 'GLB'} LOD {lbl} written → {_mp}{out_p.name}")
+                            log.append(f"✓ {'USD' if out_p.suffix == '.usdz' else 'GLB'} LOD {lbl} written → {_mp}{out_p.name}")
                         _ra = _reports.get("A") or {}
                         if _ra.get("bbox_min"):
                             log.append(f"  mesh: lowest point y={_ra['bbox_min'][1]:+.3f} m, "
@@ -2676,6 +2679,12 @@ def movable_parts_to_svj(svj: dict, parts: list, mesh_id: str,
             rng = m.get("range_rad")
             lo_, hi_ = ((round(min(rng), 5), round(max(rng), 5)) if rng
                         else (0.0, round(float(extent), 5)))
+            if rng:
+                # a needle's joint angle is absolute (ZERO + STEP * reading, from the node as modelled), so its
+                # pose is the angle at the top reading, not the sweep; the modelled position (0) must lie in
+                # the range or the reference pose is outside it
+                extent = hi_
+                lo_, hi_ = min(lo_, 0.0), max(hi_, 0.0)
             glb_node = f"SVJ::body::{pid}"
             bodies.append({
                 "id": pid, "name": m["node"], "category": "attachment",

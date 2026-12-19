@@ -136,4 +136,7 @@ def test_svj_body_carries_the_mapping() -> None:
     assert bodies["geo_arrow_water"]["x_instrument"]["max_value_est"] is True
     rng = {c["body_b"]: c["range"] for c in svj["constraints"]}
     assert rng["geo_arrow_rpm"] == {"min": 0.0, "max": pytest.approx(math.radians(240), abs=1e-4)}
-    assert rng["geo_arrow_water"]["min"] == pytest.approx(math.radians(10), abs=1e-4)
+    # the node is modelled at joint angle 0, which the range must include (the standard's reference pose)
+    assert rng["geo_arrow_water"]["min"] == 0.0
+    water_pose = next(p for p in svj["poses"] if p["id"] != "closed" and "hinge_geo_arrow_water" in p["values"])
+    assert water_pose["values"]["hinge_geo_arrow_water"] == pytest.approx(rng["geo_arrow_water"]["max"], abs=1e-4)

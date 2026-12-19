@@ -1192,7 +1192,68 @@ def blinn_to_roughness(exponent: float, intensity: float = 1.0) -> float:
     return min(max((2.0 / (eff + 2.0)) ** 0.5, 0.04), 1.0)
 
 
+def _resolve_placement(model: "Kn5Model", placement: Optional[dict]):
+    """Apply the physics placement to the wheel nodes of ``model`` (in place).
+
+    Returns ``(translation | None, pitch in radians, source, info)``: the AC-axes shift taking
+    the model to the export frame, the body pitch about the CG, where the shift came from
+    ("GRAPHICS_OFFSET" or "wheel centres") and the dict of wheels moved / skipped.  Shared by
+    the GLB and the USD exporters."""
+    placement_info: dict = {"wheels_moved": [], "wheels_skipped": []}
+    placement_T: Optional[tuple] = None        # AC-axes model -> export shift, if any
+    placement_pitch = 0.0                      # radians; body pitch about the CG
+    placement_source = ""
+    if placement is not None and model.root is not None:
+        centers = placement.get("wheel_centers") or {}
+        T = placement.get("translation")
+        placement_source = "GRAPHICS_OFFSET"
+        if T is None:                                   # no GRAPHICS_OFFSET: match the
+            T = _translation_from_wheels(model.root, centers)   # wheel centres instead
+            placement_source = "wheel centres"
+        if T is not None:
+            placement_T = tuple(float(v) for v in T)
+            # GRAPHICS_PITCH_ROTATION: the body is rotated about the lateral axis
+            # (through the CG) before the translation, so a wheel target in the
+            # export frame maps back to the model through the inverse rotation.
+            # Only with an explicit GRAPHICS_OFFSET (the pivot reference).
+            if placement.get("translation") is not None:
+                placement_pitch = math.radians(float(placement.get("pitch_deg", 0.0)))
+            c_, s_ = math.cos(placement_pitch), math.sin(placement_pitch)
+            targets = {}
+            for st, (yu, zf) in centers.items():
+                yp, zp = yu - placement_T[1], zf - placement_T[2]
+                targets[st] = (c_ * yp + s_ * zp, -s_ * yp + c_ * zp)
+            placement_info = _apply_wheel_placement(
+                model.root, targets, float(placement.get("tolerance", 0.15)))
+
+    return placement_T, placement_pitch, placement_source, placement_info
+
+
 _CORNER_PREFIXES = ("SVJ::wheel::", "SVJ::suspension::", "SVJ::brake::")
+
+
+def _export_frame(model: "Kn5Model", lowres: set, keep_variants: bool, ground_align: bool,
+                  placement_T, placement_pitch: float):
+    """The wrapper translation ``[x, y, z]`` (in the frame under the 180 degree Z turn) and the
+    ground shift of an export.  Shared by the GLB and the USD exporters."""
+    ground_shift = 0.0
+    front_axle_z = _find_front_axle_z(model.root)
+    fz = (float(front_axle_z)
+          if front_axle_z is not None and abs(front_axle_z) > 0.01 else 0.0)
+    if ground_align and placement_T is None:
+        low = _lowest_wheel_y(model.root, lowres, not keep_variants)
+        if low is not None and abs(low) > 1e-4:
+            ground_shift = float(low)
+    # The wrapper sits under the 180 degree Z rotation, which flips Y, and the
+    # exporter flips Y once more (AC -> glTF): translating by +low in this
+    # frame moves the mesh by -low in the final Y-up frame, putting the lowest
+    # tyre vertex at y = 0.
+    wt = [0.0, ground_shift, fz]
+    if placement_T is not None:
+        # AC-axes shift (Tx, Ty, Tz) -> wrapper frame (x, -y, -z): see above.
+        wt = [placement_T[0], -placement_T[1], -placement_T[2]]
+        ground_shift = wt[1]
+    return wt, ground_shift
 
 
 def _group_chassis(gltf, root_idx: int, name: str) -> None:
@@ -1302,32 +1363,7 @@ def kn5_to_glb(
 
     model = parse_kn5(path, geometry=True)
 
-    placement_info: dict = {"wheels_moved": [], "wheels_skipped": []}
-    placement_T: Optional[tuple] = None        # AC-axes model -> export shift, if any
-    placement_pitch = 0.0                      # radians; body pitch about the CG
-    placement_source = ""
-    if placement is not None and model.root is not None:
-        centers = placement.get("wheel_centers") or {}
-        T = placement.get("translation")
-        placement_source = "GRAPHICS_OFFSET"
-        if T is None:                                   # no GRAPHICS_OFFSET: match the
-            T = _translation_from_wheels(model.root, centers)   # wheel centres instead
-            placement_source = "wheel centres"
-        if T is not None:
-            placement_T = tuple(float(v) for v in T)
-            # GRAPHICS_PITCH_ROTATION: the body is rotated about the lateral axis
-            # (through the CG) before the translation, so a wheel target in the
-            # export frame maps back to the model through the inverse rotation.
-            # Only with an explicit GRAPHICS_OFFSET (the pivot reference).
-            if placement.get("translation") is not None:
-                placement_pitch = math.radians(float(placement.get("pitch_deg", 0.0)))
-            c_, s_ = math.cos(placement_pitch), math.sin(placement_pitch)
-            targets = {}
-            for st, (yu, zf) in centers.items():
-                yp, zp = yu - placement_T[1], zf - placement_T[2]
-                targets[st] = (c_ * yp + s_ * zp, -s_ * yp + c_ * zp)
-            placement_info = _apply_wheel_placement(
-                model.root, targets, float(placement.get("tolerance", 0.15)))
+    placement_T, placement_pitch, placement_source, placement_info = _resolve_placement(model, placement)
 
     gltf = pygltflib.GLTF2()
     gltf.asset = pygltflib.Asset(generator="ac_to_svj kn5_reader", version="2.0")
@@ -1761,22 +1797,8 @@ def kn5_to_glb(
         rot_idx = len(gltf.nodes) - 1
         scene.nodes.append(rot_idx)
 
-        front_axle_z = _find_front_axle_z(model.root)
-        fz = (float(front_axle_z)
-              if front_axle_z is not None and abs(front_axle_z) > 0.01 else 0.0)
-        if ground_align and placement_T is None:
-            low = _lowest_wheel_y(model.root, lowres, not keep_variants)
-            if low is not None and abs(low) > 1e-4:
-                ground_shift = float(low)
-        # The wrapper sits under the 180 degree Z rotation, which flips Y, and the
-        # exporter flips Y once more (AC -> glTF): translating by +low in this
-        # frame moves the mesh by -low in the final Y-up frame, putting the lowest
-        # tyre vertex at y = 0.
-        wt = [0.0, ground_shift, fz]
-        if placement_T is not None:
-            # AC-axes shift (Tx, Ty, Tz) -> wrapper frame (x, -y, -z): see above.
-            wt = [placement_T[0], -placement_T[1], -placement_T[2]]
-            ground_shift = wt[1]
+        wt, ground_shift = _export_frame(model, lowres, keep_variants, ground_align,
+                                         placement_T, placement_pitch)
         if any(abs(v) > 1e-9 for v in wt) or placement_pitch:
             wrapper = pygltflib.Node(
                 name="_ac_front_axle_align",
